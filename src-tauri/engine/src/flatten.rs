@@ -169,7 +169,7 @@ impl PageWriter for FlattenWriter {
                     out.op(&rgb(&p.stroke_rgba), "RG");
                     out.op(&[p.stroke_width], "w");
                     out.op(&[p.line_cap.pdf_value() as f64], "J");
-                    out.op(&[1.0], "j");
+                    out.op(&[p.line_join.pdf_value() as f64], "j");
                     let (x0, y0) = p.points[0];
                     out.op(&[x0, y0], "m");
                     if p.points.len() == 1 {

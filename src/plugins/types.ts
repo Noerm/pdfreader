@@ -157,6 +157,11 @@ export interface EditorTool<A extends AnnotationBase = AnnotationBase> {
   render(g: CanvasRenderingContext2D, annotation: A, view: RenderView): void;
   hitTest(annotation: A, point: PdfPoint, tolerancePt: number): boolean;
   bounds(annotation: A): PdfRect;
+  /**
+   * Optional: the exact selection outline (a polygon in PDF space) grown by `padPt`, for shapes
+   * the axis-aligned `bounds` box would overstate, e.g. rotated ones.
+   */
+  outline?(annotation: A, padPt: number): PdfPoint[];
 
   /** Returns a copy moved by (dx, dy) PDF points. Optional: tools without it can't be dragged. */
   translate?(annotation: A, dx: number, dy: number): A;

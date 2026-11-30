@@ -271,6 +271,8 @@ describe('watermarkTool', () => {
     expect(path.points).toHaveLength(4);
     expect(path.strokeRgba).toEqual([0.8, 0.1, 0.1, 0.85]);
     expect(path.strokeWidth).toBeCloseTo(1.6, 6);
+    // Square corners, like the on-screen strokeRect.
+    expect(path.lineJoin).toBe('miter');
     for (const p of prims) expect(validatePrimitive(p, 1)).toBeNull();
   });
 
@@ -297,6 +299,20 @@ describe('watermarkTool', () => {
     expect(watermarkTool.hitTest(a, { x: a.cx + 0.4 * W * c, y: a.cy + 0.4 * W * c }, 0)).toBe(true);
     // Corner of the unrotated box: inside the axis-aligned text block, far off the rotated one.
     expect(watermarkTool.hitTest(a, { x: a.cx + W / 2, y: a.cy + H / 2 }, 0)).toBe(false);
+  });
+
+  it('outline is the rotated drawn box grown by the pad', () => {
+    const a = stamp(90);
+    const w = measureText('HRMS', 'helvetica', 20, 0, true);
+    const halfW = w / 2 + 0.4 * 20 + 0.04 * 20 + 2;
+    const halfH = 12 + 0.4 * 20 + 0.04 * 20 + 2;
+    const pts = watermarkTool.outline!(a, 2);
+    expect(pts).toHaveLength(4);
+    // Rotated 90°: local x runs along world y.
+    expect(pts[0]!.x).toBeCloseTo(300 + halfH, 9);
+    expect(pts[0]!.y).toBeCloseTo(400 - halfW, 9);
+    expect(pts[2]!.x).toBeCloseTo(300 - halfH, 9);
+    expect(pts[2]!.y).toBeCloseTo(400 + halfW, 9);
   });
 
   it('translate shifts the centre', () => {
@@ -338,6 +354,17 @@ describe('watermarkTool', () => {
     // H = 3 * 24 = 72; lines step down by 24 from the top.
     expect(texts.map((t) => t.y)).toEqual([436, 412, 388].map((y) => expect.closeTo(y, 6)));
     for (const p of prims) expect(validatePrimitive(p, 1)).toBeNull();
+  });
+
+  it('trims each line and drops trailing empty lines, as the engine draws them', () => {
+    const plain = stamp(0, 'HRMS');
+    const messy = stamp(0, '  HRMS  \n\n');
+    const texts = watermarkTool.compileToPrimitives(messy).filter((p): p is TextPrimitive => p.kind === 'text');
+    expect(texts.map((t) => t.text)).toEqual(['HRMS']);
+    expect(watermarkTool.bounds(messy)).toEqual(watermarkTool.bounds(plain));
+    // Interior empty lines stay.
+    const gap = watermarkTool.compileToPrimitives(stamp(0, 'A\n\nB')).filter((p) => p.kind === 'text');
+    expect(gap).toHaveLength(3);
   });
 
   it('is launched from its own UI', () => {

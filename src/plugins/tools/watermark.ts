@@ -75,8 +75,15 @@ const STAMP_BORDER = 0.08;
 
 const toRad = (deg: number) => (deg * Math.PI) / 180;
 
+/**
+ * Lines as the engine draws them: its wrapper drops leading/trailing spaces, so trim here too
+ * (otherwise the export shifts against the screen). Trailing empty lines would only move the
+ * centre, so drop them; interior empty lines stay. Always at least one line.
+ */
 function splitLines(text: string): string[] {
-  return text.split('\n').map((line) => line.replace(/\r+$/, ''));
+  const lines = text.split('\n').map((line) => line.trim());
+  while (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
+  return lines;
 }
 
 /** Widest line at `fontSize`. */
@@ -341,6 +348,13 @@ export const watermarkTool: EditorTool<WatermarkAnnotation> = {
     return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
   },
 
+  outline(a, pad) {
+    const L = layout(a);
+    const x = L.halfW + L.strokeHalf + pad;
+    const y = L.halfH + L.strokeHalf + pad;
+    return [L.toWorld(-x, -y), L.toWorld(x, -y), L.toWorld(x, y), L.toWorld(-x, y)];
+  },
+
   translate(a, dx, dy) {
     return { ...a, cx: a.cx + dx, cy: a.cy + dy };
   },
@@ -409,6 +423,7 @@ export const watermarkTool: EditorTool<WatermarkAnnotation> = {
         points: L.corners.map((c) => [c.x, c.y] as const),
         strokeRgba: [...a.color, a.opacity],
         strokeWidth: STAMP_BORDER * a.fontSize,
+        lineJoin: 'miter',
         closed: true,
       });
     }

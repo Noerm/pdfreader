@@ -54,6 +54,7 @@ const DEFAULT_LOOK: TextEditorLook = {
   italic: false,
   color: [0, 0, 0],
 };
+const NO_PREVIEW: readonly WatermarkAnnotation[] = [];
 /** Hit-test slop, in CSS px. */
 const HIT_TOLERANCE_PX = 4;
 /** Pointer travel (CSS px) before a press on an annotation becomes a drag. */
@@ -105,10 +106,12 @@ export const AnnotationOverlay = memo(function AnnotationOverlay({ page, scale, 
   );
   // The watermark dialog's live preview for this page; an edited copy's preview replaces it.
   const allWatermarkPreview = useWatermarkDialog((s) => s.preview);
-  const watermarkPreview = useMemo(
-    () => allWatermarkPreview.filter((a) => a.page === page.number),
-    [allWatermarkPreview, page.number],
-  );
+  // Shared empty result, so pages without a preview copy keep stable draw-effect deps and
+  // don't redraw on every slider tick.
+  const watermarkPreview = useMemo(() => {
+    const mine = allWatermarkPreview.filter((a) => a.page === page.number);
+    return mine.length ? mine : NO_PREVIEW;
+  }, [allWatermarkPreview, page.number]);
 
   const ctx: ToolContext = useMemo(
     () => ({
@@ -316,13 +319,22 @@ export const AnnotationOverlay = memo(function AnnotationOverlay({ page, scale, 
     if (selected && tool && selected.id !== editingId) {
       // Outline what is drawn: the drag in progress, or the watermark dialog's preview of this copy.
       const shown = watermarkPreview.find((p) => p.id === selected.id) ?? (dragged?.id === selected.id ? dragged : selected);
-      const b = tool.bounds(shown);
       const pad = 3 / scale;
       g.save();
       g.setLineDash([4 / scale, 3 / scale]);
       g.lineWidth = 1 / scale;
       g.strokeStyle = '#1a73e8';
-      g.strokeRect(b.x - pad, b.y - pad, b.width + 2 * pad, b.height + 2 * pad);
+      const outline = tool.outline?.(shown, pad);
+      if (outline && outline.length > 1) {
+        // The exact shape (e.g. a rotated stamp), not its axis-aligned box.
+        g.beginPath();
+        outline.forEach((p, i) => (i === 0 ? g.moveTo(p.x, p.y) : g.lineTo(p.x, p.y)));
+        g.closePath();
+        g.stroke();
+      } else {
+        const b = tool.bounds(shown);
+        g.strokeRect(b.x - pad, b.y - pad, b.width + 2 * pad, b.height + 2 * pad);
+      }
       if (tool.resize && tool.resizeHandles) {
         const size = HANDLE_PX / scale;
         g.setLineDash([]);

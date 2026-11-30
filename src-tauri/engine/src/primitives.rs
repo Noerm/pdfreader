@@ -37,6 +37,26 @@ impl LineCap {
     }
 }
 
+/// How stroked path corners are joined. Default `Round` (what every path used before this existed).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LineJoin {
+    Miter,
+    #[default]
+    Round,
+    Bevel,
+}
+
+impl LineJoin {
+    pub fn pdf_value(self) -> u8 {
+        match self {
+            LineJoin::Miter => 0,
+            LineJoin::Round => 1,
+            LineJoin::Bevel => 2,
+        }
+    }
+}
+
 /// Base-14 fonts supported without embedding. WinAnsi (Latin-1) text only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -80,6 +100,8 @@ pub struct PathPrimitive {
     pub stroke_width: f64,
     #[serde(default)]
     pub line_cap: LineCap,
+    #[serde(default)]
+    pub line_join: LineJoin,
     #[serde(default)]
     pub closed: bool,
 }

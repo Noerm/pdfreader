@@ -44,7 +44,8 @@ Tauri v2 (Rust) + React/Vite (TypeScript). This document turns the decisions in
 9. **Watermark / Stamp is dialog-launched.** The tool ([watermark.ts](src/plugins/tools/watermark.ts)) has
    `ToolMeta.inToolbar: false`; it opens from its own dialog (`features/watermark/`) and creates one annotation per chosen
    page, linked by a shared `groupId` and added as a single undo step. `TextPrimitive` gained optional `rotation`
-   (degrees CCW about the top-left anchor) and `opacity`; a stamp also emits one closed `path` border. Rust still never
+   (degrees CCW about the top-left anchor) and `opacity`; a stamp also emits one closed `path` border
+   with `lineJoin: 'miter'` (`PathPrimitive.lineJoin` is optional, default round, so older paths export unchanged). Rust still never
    knows about tools: it only sees rotated/transparent text and path primitives. The mark is flattened into page
    content like every tool, so normal viewers cannot remove it, but it is still real text that a PDF editor could
    delete. It is not a security feature.

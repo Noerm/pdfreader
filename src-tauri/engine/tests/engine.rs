@@ -88,6 +88,7 @@ fn ink(page: u32) -> DrawPrimitive {
         stroke_rgba: [0.0, 0.0, 1.0, 1.0],
         stroke_width: 2.0,
         line_cap: LineCap::Round,
+        line_join: LineJoin::Round,
         closed: false,
     })
 }
@@ -326,6 +327,27 @@ fn default_rotation_and_opacity_are_byte_identical() {
     let c = page_text(&Document::load_mem(&out.bytes).unwrap(), 1);
     assert!(!c.contains(" cm") && !c.contains(" gs"));
     assert!(c.contains("1 0 0 1 72 591.384 Tm"));
+}
+
+#[test]
+fn path_line_join_defaults_to_round_and_follows_the_primitive() {
+    let input = fixture(1);
+    // A path with no lineJoin on the wire keeps today's `1 j`.
+    let json = r#"[{"kind":"path","page":1,"points":[[1,2],[3,4]],"strokeRgba":[0,0,0,1],"strokeWidth":2}]"#;
+    let prims: Vec<DrawPrimitive> = serde_json::from_str(json).unwrap();
+    let c = page_text(&Document::load_mem(&run(&input, &prims, &[]).unwrap().bytes).unwrap(), 1);
+    assert!(c.lines().any(|l| l.trim() == "1 j"), "default join: {c}");
+
+    for (name, op) in [("miter", "0 j"), ("round", "1 j"), ("bevel", "2 j")] {
+        let json = format!(
+            r#"[{{"kind":"path","page":1,"points":[[1,2],[3,4]],"strokeRgba":[0,0,0,1],"strokeWidth":2,"lineJoin":"{name}"}}]"#
+        );
+        let prims: Vec<DrawPrimitive> = serde_json::from_str(&json).unwrap();
+        let c = page_text(&Document::load_mem(&run(&input, &prims, &[]).unwrap().bytes).unwrap(), 1);
+        assert!(c.lines().any(|l| l.trim() == op), "{name} join: {c}");
+    }
+    let bad = r#"[{"kind":"path","page":1,"points":[[1,2]],"strokeRgba":[0,0,0,1],"strokeWidth":2,"lineJoin":"pointy"}]"#;
+    assert!(serde_json::from_str::<Vec<DrawPrimitive>>(bad).is_err());
 }
 
 #[test]

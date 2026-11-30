@@ -9,6 +9,7 @@ export type Rgb = readonly [r: number, g: number, b: number];
 export type Rgba = readonly [r: number, g: number, b: number, a: number];
 export type BlendMode = 'normal' | 'multiply';
 export type LineCap = 'butt' | 'round' | 'square';
+export type LineJoin = 'miter' | 'round' | 'bevel';
 export type StandardFont = 'helvetica' | 'courier';
 export type ImageFormat = 'png' | 'jpeg';
 
@@ -32,6 +33,8 @@ export interface PathPrimitive {
   strokeRgba: Rgba;
   strokeWidth: number;
   lineCap?: LineCap;
+  /** Default 'round'. */
+  lineJoin?: LineJoin;
   closed?: boolean;
 }
 
@@ -100,6 +103,7 @@ export function splitPrimitives(list: readonly RustPrimitive[]): {
 }
 
 const MAX_COORD = 1e5;
+const LINE_JOINS: readonly LineJoin[] = ['miter', 'round', 'bevel'];
 
 /**
  * Same rules as the Rust validator, so bad output from a plugin is caught at the source
@@ -130,6 +134,7 @@ export function validatePrimitive(p: DrawPrimitive, pageCount: number): string |
       );
     case 'path':
       if (p.points.length === 0) return 'path needs at least one point';
+      if (p.lineJoin !== undefined && !LINE_JOINS.includes(p.lineJoin)) return 'lineJoin must be miter, round or bevel';
       return first(
         ...p.points.flatMap(([x, y]) => [coord('point.x', x), coord('point.y', y)]),
         color('strokeRgba', p.strokeRgba),
