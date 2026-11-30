@@ -1,0 +1,99 @@
+%PDF-1.7
+1 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 5 0 R /Resources << /Font << /F1 1 0 R >> >> /Annots [10 0 R 11 0 R] >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 6 0 R /Resources << /Font << /F1 1 0 R >> >> >>
+endobj
+5 0 obj
+<< /Length 121 >>
+stream
+BT /F1 18 Tf 72 720 Td (Fillable form) Tj ET
+BT /F1 12 Tf 72 652 Td (Name:) Tj ET
+BT /F1 12 Tf 72 612 Td (I agree:) Tj ET
+endstream
+endobj
+6 0 obj
+<< /Length 128 >>
+stream
+BT /F1 18 Tf 72 720 Td (Flat form \(no fields\)) Tj ET
+BT /F1 12 Tf 72 652 Td (Name:) Tj ET
+0 0 0 RG 0.5 w 120 650 m 400 650 l S
+endstream
+endobj
+7 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /ZapfDingbats >>
+endobj
+8 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 16 16] /Resources << /Font << /ZaDb 7 0 R >> >> /Length 40 >>
+stream
+0 0 0 rg BT /ZaDb 12 Tf 2 3 Td (4) Tj ET
+endstream
+endobj
+9 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 16 16] /Length 0 >>
+stream
+
+endstream
+endobj
+10 0 obj
+<< /Type /Annot /Subtype /Widget /FT /Tx /T (Name) /Rect [120 645 400 665] /DA (/Helv 12 Tf 0 g) /F 4 /P 3 0 R /MK << /BC [0 0 0] >> >>
+endobj
+11 0 obj
+<< /Type /Annot /Subtype /Widget /FT /Btn /T (Agree) /Rect [130 606 146 622] /V /Off /AS /Off /F 4 /P 3 0 R /MK << /BC [0 0 0] >> /AP << /N << /Yes 8 0 R /Off 9 0 R >> >> >>
+endobj
+12 0 obj
+<< /Fields [10 0 R 11 0 R] /DR << /Font << /Helv 1 0 R /ZaDb 7 0 R >> >> /DA (/Helv 0 Tf 0 g) >>
+endobj
+13 0 obj
+<< /Type /Catalog /Pages 2 0 R /AcroForm 12 0 R >>
+endobj
+xref
+0 14
+0000000000 65535 f 
+0000000009 00000 n 
+0000000106 00000 n 
+0000000169 00000 n 
+0000000319 00000 n 
+0000000445 00000 n 
+0000000617 00000 n 
+0000000796 00000 n 
+0000000869 00000 n 
+0000001048 00000 n 
+0000001145 00000 n 
+0000001297 00000 n 
+0000001487 00000 n 
+0000001600 00000 n 
+trailer
+<< /Size 14 /Root 13 0 R >>
+startxref
+1667
+%%EOF
+10 0 obj
+<< /Type /Annot /Subtype /Widget /FT /Tx /T (Name) /Rect [120 645 400 665] /DA (/Helv 12 Tf 0 g) /F 4 /P 3 0 R /MK << /BC [0 0 0]>> /V (Jane Tester) /AP << /N 14 0 R>> /M (D:20261030031645)>>
+endobj
+11 0 obj
+<< /Type /Annot /Subtype /Widget /FT /Btn /T (Agree) /Rect [130 606 146 622] /V /Yes /AS /Yes /F 4 /P 3 0 R /MK << /BC [0 0 0]>> /AP << /N << /Yes 8 0 R /Off 9 0 R>>>> /M (D:20261030031645)>>
+endobj
+14 0 obj
+<< /Subtype /Form /Resources << /Font << /Helv 1 0 R>>>> /BBox [0 0 280 20] /Length 103>> stream
+/Tx BMC q 1 w 0 G 0 0 280 20 re S BT /Helv 12 Tf 0 g 1 0 0 1 0 0 Tm 2 5.67 Td (Jane Tester) Tj ET Q EMC
+endstream
+endobj
+xref
+10 2
+0000002014 00000 n
+0000002222 00000 n
+14 1
+0000002430 00000 n
+trailer
+<< /Prev 1667 /Size 15 /Root 13 0 R>>
+startxref
+2657
+%%EOF

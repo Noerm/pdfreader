@@ -1,0 +1,17 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main-capability",
+  "description": "Main window: core events plus the app's own commands. No fs or dialog plugin access from the webview; Rust owns all dialogs and file paths.",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "allow-open-document",
+    "allow-read-document-bytes",
+    "allow-set-form-bytes",
+    "allow-close-document",
+    "allow-export-document",
+    "allow-save-draft",
+    "allow-load-draft",
+    "allow-delete-draft"
+  ]
+}

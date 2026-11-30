@@ -1,0 +1,18 @@
+[package]
+name = "pdf-engine"
+version = "0.1.0"
+edition = "2021"
+description = "Primitive-based PDF mutation engine (flatten, page ops) built on lopdf"
+publish = false
+
+[dependencies]
+# chrono_time is not needed (we never write dates) and pulls in Windows import libs.
+lopdf = { version = "0.34", default-features = false, features = ["nom_parser", "rayon"] }
+serde = { version = "1", features = ["derive"] }
+thiserror = "1"
+base64 = "0.22"
+flate2 = "1"
+png = "0.17"
+
+[dev-dependencies]
+serde_json = "1"

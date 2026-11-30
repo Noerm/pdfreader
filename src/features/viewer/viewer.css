@@ -1,0 +1,84 @@
+.viewer-scroller {
+  position: relative;
+  flex: 1;
+  overflow: auto;
+  background: var(--viewer-bg);
+}
+
+.viewer-content {
+  position: relative;
+  margin: 0 auto;
+}
+
+.page {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #fff;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.25);
+  overflow: hidden;
+}
+
+.page-canvas,
+.page-canvas canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* Text-layer and form-layer styles come from pdfjs-dist/web/pdf_viewer.css (imported by PdfPage). */
+
+/* Fillable fields get a light tint so users can see what to fill in. */
+.annotationLayer .textWidgetAnnotation :is(input, textarea),
+.annotationLayer .choiceWidgetAnnotation select,
+.annotationLayer .buttonWidgetAnnotation:is(.checkBox, .radioButton) input {
+  background-color: rgb(0 84 227 / 0.08);
+}
+
+/* ---- annotation overlay (above text + form layers) ---- */
+.annotation-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  touch-action: none;
+}
+
+/* Move/resize cursor over an added item wins over the text, form and tool cursors underneath. */
+.page[data-cursor-override] :not(.inline-text-editor) {
+  cursor: inherit !important;
+}
+
+.annotation-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.inline-text-editor {
+  position: absolute;
+  pointer-events: auto;
+  margin: 0;
+  padding: 0;
+  border: none;
+  outline: 1px dashed #1a73e8;
+  background: rgb(255 255 255 / 0.6);
+  resize: none;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.inline-text-warning {
+  position: absolute;
+  pointer-events: none;
+  white-space: nowrap;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font: 12px system-ui, sans-serif;
+  background: #fff4e5;
+  color: #8a4b00;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.2);
+}

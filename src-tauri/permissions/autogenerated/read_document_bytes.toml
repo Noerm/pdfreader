@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-read-document-bytes"
+description = "Enables the read_document_bytes command without any pre-configured scope."
+commands.allow = ["read_document_bytes"]
+
+[[permission]]
+identifier = "deny-read-document-bytes"
+description = "Denies the read_document_bytes command without any pre-configured scope."
+commands.deny = ["read_document_bytes"]
