@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
+import { apply, createPageTransform } from '../../canvas/coords';
 import { measureText } from '../../canvas/standardFonts';
 import { validatePrimitive, type PathPrimitive, type TextPrimitive } from '../primitives';
 import {
   createWatermark,
   DIAGONAL_DEFAULTS,
+  displayedRotation,
   restyleWatermark,
   STAMP_DEFAULTS,
   watermarkTool,
@@ -105,6 +107,57 @@ describe('watermark geometry', () => {
     expect(a.fontSize).toBeCloseTo((0.5 * 595) / 1.2, 9);
     const b = watermarkTool.bounds(a);
     expect([b.x, b.y, b.width, b.height].every(Number.isFinite)).toBe(true);
+  });
+});
+
+describe('rotated pages (/Rotate)', () => {
+  const crop = [0, 0, 595, 842] as const;
+  const page = (rotation: number) => ({ x: 0, y: 0, width: 595, height: 842, rotation });
+  /** On-screen CCW angle (degrees) of the annotation's text direction, and the screen transform. */
+  function onScreen(a: WatermarkAnnotation, rotation: number) {
+    const t = createPageTransform({ viewBox: crop, rotation }, 1);
+    const [x0, y0] = apply(t.pdfToCss, a.cx, a.cy);
+    const rad = (a.rotation * Math.PI) / 180;
+    const [x1, y1] = apply(t.pdfToCss, a.cx + Math.cos(rad), a.cy + Math.sin(rad));
+    // CSS y points down; flip to get a CCW angle.
+    return { angle: (Math.atan2(-(y1 - y0), x1 - x0) * 180) / Math.PI, t };
+  }
+
+  for (const R of [0, 90, 180, 270]) {
+    it(`diagonal runs corner to corner as displayed at /Rotate ${R}`, () => {
+      const [dw, dh] = R % 180 === 0 ? [595, 842] : [842, 595];
+      const a = createWatermark(diagonalLook, 1, page(R), ids);
+      expect(onScreen(a, R).angle).toBeCloseTo((Math.atan(dh / dw) * 180) / Math.PI, 6);
+      expect(Math.abs(a.rotation)).toBeLessThanOrEqual(180);
+    });
+
+    it(`stamp sits at the displayed top-right inset at /Rotate ${R}`, () => {
+      const a = createWatermark(stampLook, 1, page(R), ids);
+      const { angle, t } = onScreen(a, R);
+      expect(angle).toBeCloseTo(-8, 6);
+      const b = watermarkTool.bounds(a);
+      const css = [
+        [b.x, b.y],
+        [b.x + b.width, b.y],
+        [b.x, b.y + b.height],
+        [b.x + b.width, b.y + b.height],
+      ].map(([x, y]) => apply(t.pdfToCss, x!, y!));
+      expect(Math.max(...css.map(([x]) => x))).toBeCloseTo(t.cssWidth - 36, 6);
+      expect(Math.min(...css.map(([, y]) => y))).toBeCloseTo(36, 6);
+    });
+
+    it(`a manual angle is the on-screen angle at /Rotate ${R}`, () => {
+      const a = createWatermark({ ...diagonalLook, rotation: 30 }, 1, page(R), ids);
+      expect(onScreen(a, R).angle).toBeCloseTo(30, 6);
+      const r = restyleWatermark(a, { ...diagonalLook, rotation: 30 }, page(R));
+      expect(r.rotation).toBeCloseTo(a.rotation, 9);
+    });
+  }
+
+  it('displayedRotation undoes the page rotation', () => {
+    expect(displayedRotation(120, 90)).toBeCloseTo(30, 9);
+    expect(displayedRotation(-150, 180)).toBeCloseTo(30, 9);
+    expect(displayedRotation(-8, 0)).toBe(-8);
   });
 });
 

@@ -256,7 +256,7 @@ export const AnnotationOverlay = memo(function AnnotationOverlay({ page, scale, 
         e.preventDefault();
         e.stopPropagation();
         setCursor(null);
-        useWatermarkDialog.getState().openEdit(found.a as WatermarkAnnotation);
+        useWatermarkDialog.getState().openEdit(found.a as WatermarkAnnotation, page.rotation);
         return;
       }
       if (!found?.tool.edit) return;

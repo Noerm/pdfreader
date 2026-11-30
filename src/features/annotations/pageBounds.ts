@@ -14,5 +14,12 @@ export function pageBoundsOf(pages: readonly PageInfo[], number: number): PdfRec
   return pageBounds(page);
 }
 
+/** Same plus the page's /Rotate, for placement that must follow the displayed orientation. */
+export function pageBoxOf(pages: readonly PageInfo[], number: number): PdfRect & { rotation: number } {
+  const page = pages.find((p) => p.number === number);
+  if (!page) throw new Error(`No page ${number}`);
+  return { ...pageBounds(page), rotation: page.rotation };
+}
+
 /** Id for a new annotation (or annotation group). */
 export const newAnnotationId = (): string => crypto.randomUUID();

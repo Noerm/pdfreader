@@ -2,10 +2,10 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import { findUnencodable } from '../../canvas/standardFonts';
 import type { Rgb } from '../../plugins/primitives';
-import { createWatermark } from '../../plugins/tools/watermark';
+import { createWatermark, displayedRotation } from '../../plugins/tools/watermark';
 import { useAnnotationStore } from '../../stores/annotationStore';
 import { useDocumentStore } from '../../stores/documentStore';
-import { newAnnotationId, pageBoundsOf } from '../annotations/pageBounds';
+import { newAnnotationId, pageBoxOf } from '../annotations/pageBounds';
 import { fromHex, toHex } from '../viewer/Toolbar';
 import { groupOf, selectedPages, useWatermarkDialog } from './watermarkDialogStore';
 import './watermark.css';
@@ -46,7 +46,7 @@ function DialogBody() {
 
   const pages = meta?.pages ?? [];
   const pageCount = meta?.pageCount ?? pages.length;
-  const pageBounds = (p: number) => pageBoundsOf(pages, p);
+  const pageBounds = (p: number) => pageBoxOf(pages, p);
 
   useEffect(() => textRef.current?.focus(), []);
 
@@ -63,14 +63,16 @@ function DialogBody() {
 
   useEffect(() => {
     if (!meta) return;
-    useWatermarkDialog.getState().updatePreview({ currentPage, pageBounds: (p) => pageBoundsOf(meta.pages, p) });
+    useWatermarkDialog.getState().updatePreview({ currentPage, pageBounds: (p) => pageBoxOf(meta.pages, p) });
   }, [look, editing, currentPage, meta]);
 
   // Auto values resolved for the page shown, so the sliders show what Auto picked.
   const resolved = useMemo(() => {
     const page = editing?.page ?? currentPage;
     if (!pages.some((p) => p.number === page)) return null;
-    return createWatermark({ ...look, text: look.text || 'X' }, page, pageBoundsOf(pages, page), { id: '', groupId: '' });
+    const box = pageBoxOf(pages, page);
+    const a = createWatermark({ ...look, text: look.text || 'X' }, page, box, { id: '', groupId: '' });
+    return { fontSize: a.fontSize, rotation: displayedRotation(a.rotation, box.rotation) };
   }, [look, editing, currentPage, pages]);
 
   const blank = look.text.trim() === '';

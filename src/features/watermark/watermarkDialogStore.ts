@@ -1,13 +1,14 @@
 import { create } from 'zustand';
 
-import type { PdfRect } from '../../canvas/coords';
 import {
   createWatermark,
   DIAGONAL_DEFAULTS,
+  displayedRotation,
   restyleWatermark,
   STAMP_DEFAULTS,
   type WatermarkAnnotation,
   type WatermarkLook,
+  type WatermarkPage,
   type WatermarkStyle,
 } from '../../plugins/tools/watermark';
 import { useAnnotationStore } from '../../stores/annotationStore';
@@ -18,7 +19,8 @@ export type PageMode = 'all' | 'current' | 'custom';
 
 export const BLANK_TEXT_ERROR = 'Type the watermark text';
 
-type PageBounds = (page: number) => PdfRect;
+/** A page's crop box and /Rotate. */
+type PageBounds = (page: number) => WatermarkPage;
 
 export interface ApplyContext {
   pageCount: number;
@@ -39,7 +41,8 @@ interface WatermarkDialogState {
   /** Annotations drawn on the live layer while the dialog is open. */
   preview: WatermarkAnnotation[];
   openNew(): void;
-  openEdit(a: WatermarkAnnotation): void;
+  /** `pageRotation`: the copy's page /Rotate, so the look shows angles as displayed. */
+  openEdit(a: WatermarkAnnotation, pageRotation?: number): void;
   close(): void;
   /** Switching `style` also resets color and opacity to that style's defaults. */
   setLook(patch: Partial<WatermarkLook>): void;
@@ -114,7 +117,7 @@ export const useWatermarkDialog = create<WatermarkDialogState>()((set, get) => {
       set({ ...closed, open: true, look: newLook(), pageMode: 'all', customPages: '' });
     },
 
-    openEdit(a) {
+    openEdit(a, pageRotation = 0) {
       set({
         ...closed,
         open: true,
@@ -124,7 +127,7 @@ export const useWatermarkDialog = create<WatermarkDialogState>()((set, get) => {
           text: a.text,
           color: [...a.color],
           opacity: a.opacity,
-          rotation: a.rotation,
+          rotation: displayedRotation(a.rotation, pageRotation),
           fontSize: a.fontSize,
         },
       });

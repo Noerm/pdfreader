@@ -130,43 +130,80 @@ function layout(a: WatermarkAnnotation) {
 
 const clampFontSize = (s: number) => Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, s));
 
-/** Fills in auto values and the position for one page. `keepCentre` keeps a stamp where it is. */
+/**
+ * A page as placement sees it: the crop box plus its /Rotate (clockwise degrees, multiple of 90;
+ * default 0). The viewer turns user space clockwise by `rotation`, so "top-right" and angles in the
+ * dialog are meant as displayed and get mapped back to user space here.
+ */
+export type WatermarkPage = PdfRect & { rotation?: number };
+
+/** Into (-180, 180]. */
+const normAngle = (deg: number) => {
+  const r = ((deg % 360) + 360) % 360;
+  return r > 180 ? r - 360 : r;
+};
+const quarterTurns = (page: WatermarkPage) => Math.round((((page.rotation ?? 0) % 360) + 360) % 360 / 90) % 4;
+
+/** The on-screen CCW angle of a copy stored at `rotation` on a page with /Rotate `pageRotation`. */
+export function displayedRotation(rotation: number, pageRotation: number): number {
+  return normAngle(rotation - pageRotation);
+}
+
+/** User-space vector → displayed vector (turn clockwise by the page rotation). */
+function toDisplay(q: number, x: number, y: number): [number, number] {
+  switch (q) {
+    case 1:
+      return [y, -x];
+    case 2:
+      return [-x, -y];
+    case 3:
+      return [-y, x];
+    default:
+      return [x, y];
+  }
+}
+
+/** Displayed vector → user-space vector. */
+const fromDisplay = (q: number, x: number, y: number) => toDisplay((4 - q) % 4, x, y);
+
+/** Fills in auto values and the position for one page. `keepCentre` keeps the copy where it is. */
 function place(
   base: Omit<WatermarkAnnotation, 'cx' | 'cy' | 'fontSize' | 'rotation'>,
   look: WatermarkLook,
-  bounds: PdfRect,
+  page: WatermarkPage,
   keepCentre: { cx: number; cy: number } | null,
 ): WatermarkAnnotation {
+  const q = quarterTurns(page);
+  const pageRotation = q * 90;
+  const [dw, dh] = q % 2 === 0 ? [page.width, page.height] : [page.height, page.width];
+  const centre = { cx: page.x + page.width / 2, cy: page.y + page.height / 2 };
   if (look.style === 'diagonal') {
-    const rotation = look.rotation ?? (Math.atan2(bounds.height, bounds.width) * 180) / Math.PI;
+    const autoAngle = (Math.atan2(dh, dw) * 180) / Math.PI;
+    const shown = look.rotation ?? autoAngle;
     const lines = splitLines(look.text);
     const w1 = blockWidth(lines, 1);
     // Span 80% of the diagonal, but keep the block's height within half the short side.
-    const widthCap = w1 > 0 ? (DIAGONAL_FILL * Math.hypot(bounds.width, bounds.height)) / w1 : MAX_FONT_SIZE;
-    const heightCap = (DIAGONAL_HEIGHT_SHARE * Math.min(bounds.width, bounds.height)) / (lines.length * LINE_HEIGHT);
+    const widthCap = w1 > 0 ? (DIAGONAL_FILL * Math.hypot(dw, dh)) / w1 : MAX_FONT_SIZE;
+    const heightCap = (DIAGONAL_HEIGHT_SHARE * Math.min(dw, dh)) / (lines.length * LINE_HEIGHT);
     const fontSize = look.fontSize ?? clampFontSize(Math.min(MAX_FONT_SIZE, widthCap, heightCap));
     return {
       ...base,
-      cx: bounds.x + bounds.width / 2,
-      cy: bounds.y + bounds.height / 2,
+      ...(keepCentre ?? centre),
       fontSize,
-      rotation,
+      rotation: normAngle(shown + pageRotation),
     };
   }
-  const rotation = look.rotation ?? STAMP_DEFAULTS.rotation;
+  const rotation = normAngle((look.rotation ?? STAMP_DEFAULTS.rotation) + pageRotation);
   const fontSize = look.fontSize ?? STAMP_DEFAULTS.fontSize;
   if (keepCentre) return { ...base, ...keepCentre, fontSize, rotation };
-  // Measure at the origin, then shift so the drawn box's (border included) top-right sits at the inset.
-  const probe = watermarkTool.bounds({ ...base, cx: 0, cy: 0, fontSize, rotation });
-  const hx = probe.x + probe.width;
-  const hy = probe.y + probe.height;
-  return {
-    ...base,
-    cx: bounds.x + bounds.width - STAMP_INSET_PT - hx,
-    cy: bounds.y + bounds.height - STAMP_INSET_PT - hy,
-    fontSize,
-    rotation,
-  };
+  // Measure at the origin, then shift so the drawn box's (border included) displayed top-right
+  // sits at the inset from the displayed page's top-right.
+  const { outerCorners } = layout({ ...base, cx: 0, cy: 0, fontSize, rotation });
+  const shown = outerCorners.map((c) => toDisplay(q, c.x, c.y));
+  const hx = Math.max(...shown.map(([x]) => x));
+  const hy = Math.max(...shown.map(([, y]) => y));
+  const [ux, uy] = fromDisplay(q, dw / 2 - STAMP_INSET_PT - hx, dh / 2 - STAMP_INSET_PT - hy);
+  return { ...base, cx: centre.cx + ux, cy: centre.cy + uy, fontSize, rotation };
 }
 
 function lookFields(look: WatermarkLook) {
@@ -182,7 +219,7 @@ function lookFields(look: WatermarkLook) {
 export function createWatermark(
   look: WatermarkLook,
   page: number,
-  bounds: PdfRect,
+  bounds: WatermarkPage,
   ids: { id: string; groupId: string },
 ): WatermarkAnnotation {
   const base = {
@@ -198,7 +235,7 @@ export function createWatermark(
 }
 
 /** Same, keeping an existing copy's position (stamps) and id. */
-export function restyleWatermark(a: WatermarkAnnotation, look: WatermarkLook, bounds: PdfRect): WatermarkAnnotation {
+export function restyleWatermark(a: WatermarkAnnotation, look: WatermarkLook, bounds: WatermarkPage): WatermarkAnnotation {
   const base = {
     id: a.id,
     tool: 'watermark' as const,

@@ -112,6 +112,17 @@ describe('watermark dialog store', () => {
     });
   });
 
+  it('edit mode shows the angle as displayed on a rotated page', () => {
+    const rotated = () => ({ ...A4, rotation: 90 });
+    dialog().openNew();
+    dialog().setLook({ text: 'R', style: 'stamp', rotation: 12 });
+    dialog().apply({ ...ctx(1), pageBounds: rotated });
+    const [copy] = annotations();
+    expect(copy!.rotation).toBeCloseTo(102, 9);
+    dialog().openEdit(copy!, 90);
+    expect(dialog().look.rotation).toBeCloseTo(12, 9);
+  });
+
   it('applyToGroup restyles every copy of the group only, as one undo step', () => {
     const { groupA, groupB } = twoGroups();
     // Move one stamp so we can check it keeps its own position.
