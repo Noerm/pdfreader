@@ -42,7 +42,7 @@ export const ipc = {
   /** Native save dialog + flatten. `null` when cancelled. */
   exportDocument: (payload: SavePdfPayload) => call<ExportResult | null>('export_document', { payload }),
 
-  /** Native multi-file picker; opens each pick. `[]` when cancelled. */
+  /** Native multi-file picker; opens each pick, listing failures in `failed`. Both empty when cancelled. */
   pickMergeFiles: () => call<PickMergeResult>('pick_merge_files'),
 
   /** Native save dialog + merge of the listed pages. `null` when cancelled. */
