@@ -12,6 +12,7 @@ import {
 } from '../../canvas/coords';
 import type { PageInfo } from '../../ipc/types';
 import type { ToolRegistry } from '../../plugins/registry';
+import type { WatermarkAnnotation } from '../../plugins/tools/watermark';
 import type {
   AnnotationBase,
   EditorTool,
@@ -22,8 +23,10 @@ import type {
   ToolSession,
 } from '../../plugins/types';
 import { colorFor, SELECT_TOOL, useAnnotationStore } from '../../stores/annotationStore';
+import { useWatermarkDialog } from '../watermark/watermarkDialogStore';
 import { findPrintedBox } from './findPrintedBox';
 import { InlineTextEditor } from './InlineTextEditor';
+import { newAnnotationId, pageBounds } from './pageBounds';
 import { pickImageFile } from './pickImage';
 
 interface Props {
@@ -99,6 +102,12 @@ export const AnnotationOverlay = memo(function AnnotationOverlay({ page, scale, 
     () => allAnnotations.filter((a) => a.page === page.number),
     [allAnnotations, page.number],
   );
+  // The watermark dialog's live preview for this page; an edited copy's preview replaces it.
+  const allWatermarkPreview = useWatermarkDialog((s) => s.preview);
+  const watermarkPreview = useMemo(
+    () => allWatermarkPreview.filter((a) => a.page === page.number),
+    [allWatermarkPreview, page.number],
+  );
 
   const ctx: ToolContext = useMemo(
     () => ({
@@ -112,13 +121,8 @@ export const AnnotationOverlay = memo(function AnnotationOverlay({ page, scale, 
           fillShapes: s.fillShapes,
         };
       },
-      newId: () => crypto.randomUUID(),
-      pageBounds: () => ({
-        x: page.cropBox[0],
-        y: page.cropBox[1],
-        width: page.cropBox[2] - page.cropBox[0],
-        height: page.cropBox[3] - page.cropBox[1],
-      }),
+      newId: newAnnotationId,
+      pageBounds: () => pageBounds({ cropBox: page.cropBox }),
       setPreview,
       commit: (annotation, opts) => {
         const store = useAnnotationStore.getState();
@@ -246,6 +250,13 @@ export const AnnotationOverlay = memo(function AnnotationOverlay({ page, scale, 
 
     const onDoubleClick = (e: MouseEvent) => {
       const found = pick(e);
+      if (found?.a.tool === 'watermark') {
+        e.preventDefault();
+        e.stopPropagation();
+        setCursor(null);
+        useWatermarkDialog.getState().openEdit(found.a as WatermarkAnnotation);
+        return;
+      }
       if (!found?.tool.edit) return;
       e.preventDefault();
       e.stopPropagation();
@@ -292,15 +303,18 @@ export const AnnotationOverlay = memo(function AnnotationOverlay({ page, scale, 
     const view = { scale, requestRedraw: () => setRedrawTick((t) => t + 1) };
     const draw = (a: AnnotationBase) => registry.get(a.tool)?.render(g, a, view);
     for (const a of annotations) {
-      if (a.id === editingId) continue;
+      if (a.id === editingId || watermarkPreview.some((p) => p.id === a.id)) continue;
       draw(dragged?.id === a.id ? dragged : a);
     }
+    for (const a of watermarkPreview) draw(a);
     if (preview) draw(preview);
 
     const selected = annotations.find((a) => a.id === selectedId);
     const tool = selected && registry.get(selected.tool);
     if (selected && tool && selected.id !== editingId) {
-      const b = tool.bounds(dragged?.id === selected.id ? dragged : selected);
+      // Outline what is drawn: the drag in progress, or the watermark dialog's preview of this copy.
+      const shown = watermarkPreview.find((p) => p.id === selected.id) ?? (dragged?.id === selected.id ? dragged : selected);
+      const b = tool.bounds(shown);
       const pad = 3 / scale;
       g.save();
       g.setLineDash([4 / scale, 3 / scale]);
@@ -311,14 +325,14 @@ export const AnnotationOverlay = memo(function AnnotationOverlay({ page, scale, 
         const size = HANDLE_PX / scale;
         g.setLineDash([]);
         g.fillStyle = '#fff';
-        for (const { point } of tool.resizeHandles(dragged?.id === selected.id ? dragged : selected)) {
+        for (const { point } of tool.resizeHandles(shown)) {
           g.fillRect(point.x - size / 2, point.y - size / 2, size, size);
           g.strokeRect(point.x - size / 2, point.y - size / 2, size, size);
         }
       }
       g.restore();
     }
-  }, [annotations, preview, dragged, selectedId, editingId, transform, dpr, scale, registry, redrawTick]);
+  }, [annotations, watermarkPreview, preview, dragged, selectedId, editingId, transform, dpr, scale, registry, redrawTick]);
 
   // Release the backing store on unmount (virtualization).
   useEffect(() => {

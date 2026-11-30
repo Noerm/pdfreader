@@ -1,0 +1,142 @@
+/* Transparent so the live preview on the page stays visible; blocks page clicks while open. */
+.watermark-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: rgba(0, 0, 0, 0.08);
+}
+
+.watermark-dialog {
+  position: absolute;
+  top: 96px;
+  right: 16px;
+  width: 360px;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 112px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.25);
+}
+
+.watermark-dialog h2 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.wm-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.wm-field > span:first-child {
+  flex: 0 0 64px;
+  color: var(--muted);
+}
+.wm-field textarea,
+.wm-field input[type='number'],
+.wm-custom-pages {
+  font: inherit;
+  color: inherit;
+  background: var(--button-bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 6px;
+}
+.wm-field textarea {
+  flex: 1;
+  resize: vertical;
+  min-height: 44px;
+}
+.wm-field input[type='number'] {
+  width: 70px;
+}
+.wm-field input[type='range'] {
+  flex: 1;
+  min-width: 0;
+}
+.wm-value {
+  min-width: 40px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.wm-auto {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.wm-swatches {
+  align-items: center;
+}
+.wm-swatch {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid var(--border);
+}
+.wm-swatch:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+.wm-swatch.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent);
+}
+.wm-swatches input[type='color'] {
+  width: 32px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: none;
+}
+
+.wm-pages {
+  align-items: flex-start;
+}
+.wm-page-options {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.wm-page-options label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.wm-custom-pages {
+  width: 120px;
+}
+
+.wm-warning {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--info-bg);
+  color: var(--info-fg);
+}
+.wm-error {
+  margin: 0;
+  color: var(--danger-fg);
+}
+
+.wm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+.wm-spacer {
+  flex: 1;
+}
+button.wm-danger {
+  color: var(--danger-fg);
+}

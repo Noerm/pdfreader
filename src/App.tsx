@@ -3,6 +3,8 @@ import { useEffect } from 'react';
 import { saveAs } from './features/export/saveAs';
 import { PdfViewer } from './features/viewer/PdfViewer';
 import { nextZoom, Toolbar } from './features/viewer/Toolbar';
+import { WatermarkDialog } from './features/watermark/WatermarkDialog';
+import { useWatermarkDialog } from './features/watermark/watermarkDialogStore';
 import { onDocumentOpened } from './ipc/commands';
 import { defaultRegistry } from './plugins';
 import { SELECT_TOOL, useAnnotationStore, type TextStyle } from './stores/annotationStore';
@@ -33,6 +35,8 @@ export function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // The watermark dialog handles its own keys (Esc); Delete/undo must not touch the page behind it.
+      if (useWatermarkDialog.getState().open) return;
       const docs = useDocumentStore.getState();
       const annotations = useAnnotationStore.getState();
       const key = e.key.toLowerCase();
@@ -114,6 +118,7 @@ export function App() {
           )}
         </div>
       )}
+      <WatermarkDialog />
     </div>
   );
 }

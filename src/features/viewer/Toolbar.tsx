@@ -4,6 +4,7 @@ import type { TextBoxAnnotation } from '../../plugins/tools/textBox';
 import { colorFor, SELECT_TOOL, useAnnotationStore } from '../../stores/annotationStore';
 import { useDocumentStore } from '../../stores/documentStore';
 import { saveAs } from '../export/saveAs';
+import { useWatermarkDialog } from '../watermark/watermarkDialogStore';
 import { fitWidthZoom, MAX_ZOOM, MIN_ZOOM } from './layout';
 
 const STEPS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
@@ -25,8 +26,8 @@ export function nextZoom(zoom: number, direction: 1 | -1): number {
   return (direction > 0 ? candidates[0] : candidates[candidates.length - 1]) ?? zoom;
 }
 
-const toHex = (c: Rgb) => '#' + c.map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('');
-const fromHex = (hex: string): Rgb => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as unknown as Rgb;
+export const toHex = (c: Rgb) => '#' + c.map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('');
+export const fromHex = (hex: string): Rgb => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as unknown as Rgb;
 
 export function Toolbar() {
   const meta = useDocumentStore((s) => s.meta);
@@ -117,6 +118,12 @@ export function Toolbar() {
               </button>
             ))}
           </div>
+          <button
+            onClick={() => useWatermarkDialog.getState().openNew()}
+            title="Add a diagonal watermark or a bordered stamp to some or all pages"
+          >
+            Watermark / Stamp
+          </button>
 
           {toolHasColor && (
             <label className="field" title="Colour">
@@ -212,7 +219,7 @@ export function Toolbar() {
             {activeTool === 'textBox'
               ? 'Click where you want to type. Enter to finish, Shift+Enter for a new line. Click inside a printed box to fit the text to it. Drag the box or its side handles to move or resize.'
               : activeTool === SELECT_TOOL
-                ? 'Click a form field to fill it. Drag added items to move them, drag the side handles of a text box to resize, double-click text to edit, Delete to remove.'
+                ? 'Click a form field to fill it. Drag added items to move them, drag the side handles of a text box to resize, double-click text or a watermark to edit, Delete to remove.'
                 : ''}
           </span>
         </div>
