@@ -147,7 +147,7 @@ files are opened from the OS event. A compromised webview therefore cannot read 
 | `read_document_bytes` | `{ docId }` | `ArrayBuffer` | raw `ipc::Response`, fed to `pdfjs.getDocument({ data })` |
 | `close_document` | `{ docId }` | `void` | frees bytes |
 | `export_document` | `{ payload: SavePdfPayload }` | `ExportResult \| null` | save dialog, engine runs on blocking pool |
-| `pick_merge_files` | — | `DocumentMetadata[]` | multi-select picker; empty = cancelled |
+| `pick_merge_files` | — | `PickMergeResult` | multi-select picker; `{ opened: DocumentMetadata[], failed: { name, message }[] }`, both empty = cancelled |
 | `merge_documents` | `{ payload: MergePayload }` | `MergeResult \| null` | save dialog, merge on blocking pool, atomic write; refuses to overwrite a source; result includes `inputBytes` and `opened` (the merged file already loaded) |
 | `save_draft` | `{ draft: DraftDocument }` | `void` | atomic write |
 | `load_draft` | `{ sha256 }` | `DraftDocument \| null` | sha256 validated as 64 hex chars (no path traversal) |
@@ -256,7 +256,7 @@ Backing store px (canvas.width/height)                     ← pixels actually r
   double-click edit, `stores/annotationStore.ts` undo/redo, Save as… (`features/export/saveAs.ts`)
 - ✅ Watermark / Stamp: dialog-launched tool, per-page annotations (one undo step), rotated/transparent text +
   stamp border primitives, engine export test (`exports_watermark_and_stamp_primitives`)
-- ✅ Merge / Organize: toolbar "Merge / Organize" opens a page grid (reorder, rotate, delete, add files, drop files),
+- ✅ Merge / Organize: toolbar "Merge / Organize" opens a page grid (reorder, delete, add files, drop files),
   engine `merge` + compression levels, `pick_merge_files` / `merge_documents` commands, engine and frontend tests
 - ⏳ M3 remaining: autosave drafts hook, unsaved-changes prompt on close, thumbnails
 - ⏳ Post-MVP: `/Annot` writer, embedded TrueType fonts, true redaction, printing, OCR plugin
