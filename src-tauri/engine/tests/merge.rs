@@ -1,7 +1,7 @@
 mod common;
 
 use common::{fixture, fixture_doc, page_text, save};
-use lopdf::{Dictionary, Document, Object, ObjectId};
+use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 use pdf_engine::*;
 
 fn page(source: usize, page: u32) -> MergePage {
@@ -191,5 +191,93 @@ fn unselected_pages_are_not_in_output() {
     for annot in annots {
         let dict = deref(&doc, annot).as_dict().unwrap();
         assert!(!dict.has(b"Dest") && !dict.has(b"A"), "{dict:?}");
+    }
+}
+
+/// True if `needle` occurs in any string value or (decompressed) stream of the document.
+fn contains_anywhere(doc: &Document, needle: &str) -> bool {
+    fn walk(obj: &Object, needle: &str) -> bool {
+        match obj {
+            Object::String(bytes, _) | Object::Name(bytes) => String::from_utf8_lossy(bytes).contains(needle),
+            Object::Array(items) => items.iter().any(|i| walk(i, needle)),
+            Object::Dictionary(d) => d.iter().any(|(_, v)| walk(v, needle)),
+            Object::Stream(s) => {
+                let content = s.decompressed_content().unwrap_or_else(|_| s.content.clone());
+                String::from_utf8_lossy(&content).contains(needle) || s.dict.iter().any(|(_, v)| walk(v, needle))
+            }
+            _ => false,
+        }
+    }
+    doc.objects.values().any(|o| walk(o, needle))
+}
+
+#[test]
+fn unselected_pages_form_fields_are_not_in_output() {
+    let mut a = fixture_doc(3, "A");
+    let pages = a.get_pages();
+    let (p1, p3) = (pages[&1], pages[&3]);
+    let parent = a.new_object_id();
+
+    let widget = |a: &mut Document, page, value: &str, appearance: &str| {
+        let ap = a.add_object(Stream::new(Dictionary::new(), format!("BT ({appearance}) Tj ET").into_bytes()));
+        let mut ap_dict = Dictionary::new();
+        ap_dict.set("N", Object::Reference(ap));
+        let mut w = Dictionary::new();
+        w.set("Type", Object::Name(b"Annot".to_vec()));
+        w.set("Subtype", Object::Name(b"Widget".to_vec()));
+        w.set("FT", Object::Name(b"Tx".to_vec()));
+        w.set("T", Object::string_literal(value.to_lowercase()));
+        w.set("V", Object::string_literal(value));
+        w.set("Rect", Object::Array(vec![0.into(), 0.into(), 100.into(), 20.into()]));
+        w.set("P", Object::Reference(page));
+        w.set("Parent", Object::Reference(parent));
+        w.set("AP", Object::Dictionary(ap_dict));
+        let id = a.add_object(w);
+        a.get_dictionary_mut(page).unwrap().set("Annots", Object::Array(vec![Object::Reference(id)]));
+        id
+    };
+    let w1 = widget(&mut a, p1, "VALUE_ONE", "AP_ONE");
+    let w3 = widget(&mut a, p3, "SECRET_THREE", "AP_SECRET_THREE");
+
+    let mut field = Dictionary::new();
+    field.set("T", Object::string_literal("topmostSubform[0]"));
+    field.set("Kids", Object::Array(vec![Object::Reference(w1), Object::Reference(w3)]));
+    a.objects.insert(parent, Object::Dictionary(field));
+    let mut acroform = Dictionary::new();
+    acroform.set("Fields", Object::Array(vec![Object::Reference(parent)]));
+    a.catalog_mut().unwrap().set("AcroForm", Object::Dictionary(acroform));
+    let a = save(&mut a);
+
+    let sources = [MergeSource { name: "a.pdf", bytes: &a }];
+    let out = run(&sources, &[page(0, 1)]).unwrap();
+    let doc = Document::load_mem(&out.bytes).unwrap();
+
+    assert!(contains_anywhere(&doc, "VALUE_ONE") && contains_anywhere(&doc, "AP_ONE"), "kept widget survives");
+    assert!(!contains_anywhere(&doc, "SECRET_THREE"), "page 3's field value or appearance leaked");
+}
+
+#[test]
+fn dangling_references_do_not_alias_other_sources() {
+    // A is large enough that, renumbered first, it owns object 98 (a content stream).
+    let a = fixture(50, "A");
+    let mut b = fixture_doc(1, "B");
+    let resources = b.get_dictionary(b.get_pages()[&1]).unwrap().get(b"Parent").unwrap().as_reference().unwrap();
+    let resources = b.get_dictionary(resources).unwrap().get(b"Resources").unwrap().as_reference().unwrap();
+    let fonts = b.get_dictionary_mut(resources).unwrap().get_mut(b"Font").unwrap().as_dict_mut().unwrap();
+    fonts.set("F2", Object::Reference((98, 0)));
+    let b = save(&mut b);
+
+    let sources = [MergeSource { name: "a.pdf", bytes: &a }, MergeSource { name: "b.pdf", bytes: &b }];
+    let out = run(&sources, &[page(0, 1), page(1, 1)]).unwrap();
+    let doc = Document::load_mem(&out.bytes).unwrap();
+
+    let b_page = doc.get_dictionary(doc.get_pages()[&2]).unwrap();
+    let resources = deref(&doc, b_page.get(b"Resources").unwrap()).as_dict().unwrap();
+    let fonts = deref(&doc, resources.get(b"Font").unwrap()).as_dict().unwrap();
+    if let Ok(Object::Reference(id)) = fonts.get(b"F2") {
+        assert!(!doc.objects.contains_key(id), "B's dangling 98 0 R now resolves to {id:?} from another source");
+    }
+    for n in 2..=50 {
+        assert!(!contains_anywhere(&doc, &format!("(A{n})")), "A page {n} content pulled in");
     }
 }

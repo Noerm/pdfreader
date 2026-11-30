@@ -62,6 +62,9 @@ pub fn merge(request: &MergeRequest) -> Result<ExportOutput> {
             EngineError::Parse(reason) => EngineError::Parse(format!("{}: {reason}", source.name)),
             other => other,
         })?;
+        // lopdf's renumbering leaves references to missing objects untouched; in the merged
+        // file their old numbers would point at another source's objects.
+        null_dangling_refs(&mut doc);
 
         let wanted: Vec<u32> = request
             .pages
@@ -125,7 +128,12 @@ pub fn merge(request: &MergeRequest) -> Result<ExportOutput> {
 
     let kept: HashSet<ObjectId> = page_ids.values().copied().collect();
     cut_links_to_dropped_pages(&mut out, &kept)?;
+    remove_annotations_of_unselected_pages(&mut out, &kept);
+    detach_from_dropped_fields(&mut out, &kept);
     remove_unselected_pages(&mut out, &kept);
+    // References to anything removed above (or to the sources' catalogs and page tree
+    // nodes) become null rather than pointing at nothing.
+    null_dangling_refs(&mut out);
 
     let mut catalog = Dictionary::new();
     catalog.set("Type", Object::Name(b"Catalog".to_vec()));
@@ -272,12 +280,90 @@ fn deref<'a>(doc: &'a Document, obj: &'a Object) -> &'a Object {
 /// references one (an annotation `/P`, an action we don't inspect) can keep it, or its
 /// content, alive through pruning. Such references become null.
 fn remove_unselected_pages(doc: &mut Document, kept: &HashSet<ObjectId>) {
-    doc.objects.retain(|id, object| {
-        let is_page = object
-            .as_dict()
-            .is_ok_and(|d| matches!(d.get(b"Type"), Ok(Object::Name(n)) if n == b"Page"));
-        kept.contains(id) || !is_page
-    });
+    doc.objects.retain(|id, object| kept.contains(id) || !is_page(object));
+}
+
+/// Indirect annotations listed in a page's `/Annots`.
+fn annotation_ids(doc: &Document, page: ObjectId) -> Vec<ObjectId> {
+    let Ok(annots) = doc.get_dictionary(page).and_then(|d| d.get(b"Annots")) else {
+        return Vec::new();
+    };
+    match deref(doc, annots).as_array() {
+        Ok(items) => items.iter().filter_map(|i| i.as_reference().ok()).collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
+fn is_page(object: &Object) -> bool {
+    object
+        .as_dict()
+        .is_ok_and(|d| matches!(d.get(b"Type"), Ok(Object::Name(n)) if n == b"Page"))
+}
+
+/// Deletes the annotations of pages that are not in the output (unless a kept page lists
+/// them too), so form values, appearances or replies reachable from kept annotations
+/// (`/Parent`, `/IRT`, `/Popup`, field `/Kids`) cannot carry them along.
+fn remove_annotations_of_unselected_pages(doc: &mut Document, kept: &HashSet<ObjectId>) {
+    let on_kept: HashSet<ObjectId> = kept.iter().flat_map(|&p| annotation_ids(doc, p)).collect();
+    let doomed: Vec<ObjectId> = doc
+        .objects
+        .iter()
+        .filter(|(id, object)| !kept.contains(id) && is_page(object))
+        .flat_map(|(&id, _)| annotation_ids(doc, id))
+        .filter(|id| !on_kept.contains(id))
+        .collect();
+    for id in doomed {
+        doc.objects.remove(&id);
+    }
+}
+
+/// Kept widgets still point (`/Parent`) into their source's field hierarchy, whose `/Kids`
+/// list fields and widgets of every page. Trims each ancestor's `/Kids` to the branches that
+/// lead to a kept annotation, so the rest of the form becomes unreachable and is pruned.
+fn detach_from_dropped_fields(doc: &mut Document, kept: &HashSet<ObjectId>) {
+    let mut alive: HashSet<ObjectId> = HashSet::new();
+    let mut ancestors = Vec::new();
+    for &page in kept {
+        for annot in annotation_ids(doc, page) {
+            alive.insert(annot);
+            let mut current = annot;
+            for _ in 0..64 {
+                let parent = doc
+                    .get_dictionary(current)
+                    .and_then(|d| d.get(b"Parent"))
+                    .and_then(Object::as_reference);
+                match parent {
+                    Ok(parent) if !kept.contains(&parent) && alive.insert(parent) => {
+                        ancestors.push(parent);
+                        current = parent;
+                    }
+                    _ => break,
+                }
+            }
+        }
+    }
+    for id in ancestors {
+        if let Ok(Object::Array(kids)) = doc.get_dictionary_mut(id).and_then(|d| d.get_mut(b"Kids")) {
+            kids.retain(|kid| kid.as_reference().is_ok_and(|kid| alive.contains(&kid)));
+        }
+    }
+}
+
+/// Replaces every reference to an object the document doesn't have with `null`.
+fn null_dangling_refs(doc: &mut Document) {
+    fn visit(object: &mut Object, present: &HashSet<ObjectId>) {
+        match object {
+            Object::Reference(id) if !present.contains(id) => *object = Object::Null,
+            Object::Array(items) => items.iter_mut().for_each(|i| visit(i, present)),
+            Object::Dictionary(dict) => dict.iter_mut().for_each(|(_, v)| visit(v, present)),
+            Object::Stream(stream) => stream.dict.iter_mut().for_each(|(_, v)| visit(v, present)),
+            _ => {}
+        }
+    }
+    let present: HashSet<ObjectId> = doc.objects.keys().copied().collect();
+    for object in doc.objects.values_mut() {
+        visit(object, &present);
+    }
 }
 
 fn parse_version(version: &str) -> (u32, u32) {
