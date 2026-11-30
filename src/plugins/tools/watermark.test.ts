@@ -223,6 +223,15 @@ describe('watermarkTool', () => {
     expect(() => watermarkTool.deserialize({ ...json, style: 'tiled' })).toThrow();
     expect(() => watermarkTool.deserialize({ ...json, groupId: 3 })).toThrow();
     expect(() => watermarkTool.deserialize({ ...json, schemaVersion: 99 })).toThrow();
+    expect(() => watermarkTool.deserialize({ ...json, rotation: 400 })).toThrow(/rotation/);
+    expect(() => watermarkTool.deserialize({ ...json, rotation: -361 })).toThrow(/rotation/);
+    expect(() => watermarkTool.deserialize({ ...json, fontSize: 0 })).toThrow(/fontSize/);
+    expect(() => watermarkTool.deserialize({ ...json, fontSize: -10 })).toThrow(/fontSize/);
+    expect(() => watermarkTool.deserialize({ ...json, fontSize: 501 })).toThrow(/fontSize/);
+    expect(watermarkTool.deserialize({ ...json, rotation: -360, fontSize: 1 })).toMatchObject({
+      rotation: -360,
+      fontSize: 1,
+    });
   });
 
   it('multi-line text gives one text primitive per line', () => {

@@ -291,6 +291,13 @@ export const watermarkTool: EditorTool<WatermarkAnnotation> = {
     if (style !== 'diagonal' && style !== 'stamp') throw new Error('"style" must be diagonal or stamp');
     const opacity = expectNumber(json, 'opacity');
     if (opacity < 0 || opacity > 1) throw new Error('"opacity" must be within 0..1');
+    // Same ranges the export validator enforces, so a bad draft fails here and not at export.
+    const fontSize = expectNumber(json, 'fontSize');
+    if (fontSize < MIN_FONT_SIZE || fontSize > MAX_FONT_SIZE) {
+      throw new Error(`"fontSize" must be within ${MIN_FONT_SIZE}..${MAX_FONT_SIZE}`);
+    }
+    const rotation = expectNumber(json, 'rotation');
+    if (Math.abs(rotation) > 360) throw new Error('"rotation" must be within ±360');
     return {
       ...baseOf(json),
       tool: 'watermark',
@@ -299,8 +306,8 @@ export const watermarkTool: EditorTool<WatermarkAnnotation> = {
       text: expectString(json, 'text'),
       cx: expectNumber(json, 'cx'),
       cy: expectNumber(json, 'cy'),
-      fontSize: expectNumber(json, 'fontSize'),
-      rotation: expectNumber(json, 'rotation'),
+      fontSize,
+      rotation,
       color: expectRgb(json, 'color'),
       opacity,
     };
