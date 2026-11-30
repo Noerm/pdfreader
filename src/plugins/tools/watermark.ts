@@ -22,6 +22,9 @@ export interface WatermarkAnnotation extends AnnotationBase {
   color: Rgb;
   /** 0..1 */
   opacity: number;
+  /** Rotation / fontSize were Auto: editing reopens them as Auto and recomputes them per page. */
+  autoRotation: boolean;
+  autoSize: boolean;
 }
 
 /** What the dialog picks; applied to every chosen page. */
@@ -168,11 +171,12 @@ const fromDisplay = (q: number, x: number, y: number) => toDisplay((4 - q) % 4, 
 
 /** Fills in auto values and the position for one page. `keepCentre` keeps the copy where it is. */
 function place(
-  base: Omit<WatermarkAnnotation, 'cx' | 'cy' | 'fontSize' | 'rotation'>,
+  rawBase: Omit<WatermarkAnnotation, 'cx' | 'cy' | 'fontSize' | 'rotation' | 'autoRotation' | 'autoSize'>,
   look: WatermarkLook,
   page: WatermarkPage,
   keepCentre: { cx: number; cy: number } | null,
 ): WatermarkAnnotation {
+  const base = { ...rawBase, autoRotation: look.rotation === null, autoSize: look.fontSize === null };
   const q = quarterTurns(page);
   const pageRotation = q * 90;
   const [dw, dh] = q % 2 === 0 ? [page.width, page.height] : [page.height, page.width];
@@ -234,7 +238,13 @@ export function createWatermark(
   return place(base, look, bounds, null);
 }
 
-/** Same, keeping an existing copy's position (stamps) and id. */
+/** Half a point: closer than this to the page centre, a diagonal counts as not dragged. */
+const MOVED_PT = 0.5;
+
+/**
+ * Same, keeping the existing copy's id and, when it was dragged, its position: a stamp always
+ * stays put; a diagonal stays put if it was moved off the page centre.
+ */
 export function restyleWatermark(a: WatermarkAnnotation, look: WatermarkLook, bounds: WatermarkPage): WatermarkAnnotation {
   const base = {
     id: a.id,
@@ -245,7 +255,11 @@ export function restyleWatermark(a: WatermarkAnnotation, look: WatermarkLook, bo
     groupId: a.groupId,
     ...lookFields(look),
   };
-  return place(base, look, bounds, look.style === 'stamp' && a.style === 'stamp' ? { cx: a.cx, cy: a.cy } : null);
+  const sameStyle = look.style === a.style;
+  const moved =
+    a.style === 'stamp' ||
+    Math.hypot(a.cx - (bounds.x + bounds.width / 2), a.cy - (bounds.y + bounds.height / 2)) > MOVED_PT;
+  return place(base, look, bounds, sameStyle && moved ? { cx: a.cx, cy: a.cy } : null);
 }
 
 export const watermarkTool: EditorTool<WatermarkAnnotation> = {
@@ -347,6 +361,9 @@ export const watermarkTool: EditorTool<WatermarkAnnotation> = {
       rotation,
       color: expectRgb(json, 'color'),
       opacity,
+      // Absent in drafts saved before these existed: treat the stored values as manual.
+      autoRotation: json.autoRotation === true,
+      autoSize: json.autoSize === true,
     };
   },
 

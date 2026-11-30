@@ -197,16 +197,39 @@ describe('createWatermark / restyleWatermark', () => {
     expect(r.opacity).toBe(0.5);
   });
 
-  it('restyle recomputes a diagonal for the page', () => {
-    const a = {
-      ...createWatermark(diagonalLook, 1, portrait, ids),
-      cx: 1,
-      cy: 1,
-    };
-    const r = restyleWatermark(a, diagonalLook, landscape);
+  it('restyle recomputes an undragged diagonal for the page', () => {
+    const a = createWatermark(diagonalLook, 1, landscape, ids);
+    const r = restyleWatermark({ ...a, rotation: 0, fontSize: 10 }, diagonalLook, landscape);
     expect(r.cx).toBe(421);
     expect(r.cy).toBe(297.5);
     expect(Math.abs(r.rotation - 35.25)).toBeLessThanOrEqual(0.01);
+    expect(r.fontSize).toBeCloseTo(a.fontSize, 9);
+  });
+
+  it('restyle keeps a dragged diagonal where it is', () => {
+    const a = { ...createWatermark(diagonalLook, 1, portrait, ids), cx: 200, cy: 300 };
+    const r = restyleWatermark(a, { ...diagonalLook, text: 'COPY' }, portrait);
+    expect([r.cx, r.cy]).toEqual([200, 300]);
+    // Within half a point of the auto centre counts as not moved.
+    const nudged = { ...a, cx: 297.7, cy: 421.2 };
+    expect(restyleWatermark(nudged, diagonalLook, portrait)).toMatchObject({ cx: 297.5, cy: 421 });
+  });
+
+  it('records which values were auto', () => {
+    expect(createWatermark(diagonalLook, 1, portrait, ids)).toMatchObject({ autoRotation: true, autoSize: true });
+    expect(createWatermark({ ...diagonalLook, rotation: 10 }, 1, portrait, ids)).toMatchObject({
+      autoRotation: false,
+      autoSize: true,
+    });
+    expect(createWatermark({ ...stampLook, fontSize: 40 }, 1, portrait, ids)).toMatchObject({
+      autoRotation: true,
+      autoSize: false,
+    });
+    const a = createWatermark(diagonalLook, 1, portrait, ids);
+    expect(restyleWatermark(a, { ...diagonalLook, fontSize: 30 }, portrait)).toMatchObject({
+      autoRotation: true,
+      autoSize: false,
+    });
   });
 });
 
@@ -281,6 +304,9 @@ describe('watermarkTool', () => {
     expect(() => watermarkTool.deserialize({ ...json, fontSize: 0 })).toThrow(/fontSize/);
     expect(() => watermarkTool.deserialize({ ...json, fontSize: -10 })).toThrow(/fontSize/);
     expect(() => watermarkTool.deserialize({ ...json, fontSize: 501 })).toThrow(/fontSize/);
+    // Drafts saved before the auto flags existed still load, as not-auto.
+    const { autoRotation: _r, autoSize: _s, ...old } = json;
+    expect(watermarkTool.deserialize(old)).toMatchObject({ autoRotation: false, autoSize: false });
     expect(watermarkTool.deserialize({ ...json, rotation: -360, fontSize: 1 })).toMatchObject({
       rotation: -360,
       fontSize: 1,

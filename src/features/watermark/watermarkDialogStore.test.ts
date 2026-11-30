@@ -97,6 +97,56 @@ describe('watermark dialog store', () => {
     return () => `${prefix}${++n}`;
   }
 
+  it('applyToGroup with Auto keeps each page its own angle and size', () => {
+    const landscape: PdfRect = { x: 0, y: 0, width: 842, height: 595 };
+    const mixed = (p: number) => (p === 2 ? landscape : A4);
+    dialog().openNew();
+    dialog().setLook({ text: 'FOR BANK USE ONLY' });
+    dialog().apply({ ...ctx(), pageBounds: mixed });
+    const [p1, p2] = annotations();
+    expect(p1!.rotation).not.toBeCloseTo(p2!.rotation, 1);
+
+    dialog().openEdit(p1!);
+    expect(dialog().look).toMatchObject({ rotation: null, fontSize: null });
+    dialog().setLook({ opacity: 0.4 });
+    expect(dialog().applyToGroup(mixed)).toBeNull();
+    const [q1, q2, q3] = annotations();
+    expect(q1!.rotation).toBeCloseTo(p1!.rotation, 9);
+    expect(q2!.rotation).toBeCloseTo(p2!.rotation, 9);
+    expect(q3!.rotation).toBeCloseTo(p1!.rotation, 9);
+    expect(q2!.opacity).toBe(0.4);
+  });
+
+  it('Apply to this page keeps a dragged diagonal where it is', () => {
+    dialog().openNew();
+    dialog().setLook({ text: 'DRAFT' });
+    useWatermarkDialog.setState({ pageMode: 'current' });
+    dialog().apply(ctx());
+    const moved = { ...annotations()[0]!, cx: 150, cy: 600 };
+    useAnnotationStore.getState().replace(moved);
+    dialog().openEdit(moved);
+    dialog().setLook({ text: 'COPY' });
+    expect(dialog().applyToThisPage(bounds)).toBeNull();
+    expect(annotations()[0]).toMatchObject({ text: 'COPY', cx: 150, cy: 600 });
+  });
+
+  it('switching a stamp to diagonal in edit mode gives the auto angle', () => {
+    dialog().openNew();
+    dialog().setLook({ text: 'PAID', style: 'stamp' });
+    useWatermarkDialog.setState({ pageMode: 'current' });
+    dialog().apply(ctx());
+    const copy = annotations()[0]!;
+    dialog().openEdit(copy);
+    dialog().setLook({ rotation: 20, fontSize: 40 });
+    dialog().setLook({ style: 'diagonal' });
+    expect(dialog().look).toMatchObject({ rotation: null, fontSize: null });
+    dialog().applyToThisPage(bounds);
+    const after = annotations()[0]!;
+    expect(after.style).toBe('diagonal');
+    expect(Math.abs(after.rotation - 54.75)).toBeLessThanOrEqual(0.01);
+    expect(after).toMatchObject({ autoRotation: true, autoSize: true, cx: 297.5, cy: 421 });
+  });
+
   it('opens edit mode prefilled from the copy', () => {
     const { groupA } = twoGroups();
     dialog().openEdit(groupA[1]!);
@@ -107,8 +157,9 @@ describe('watermark dialog store', () => {
       text: 'A',
       color: groupA[1]!.color,
       opacity: groupA[1]!.opacity,
-      rotation: groupA[1]!.rotation,
-      fontSize: groupA[1]!.fontSize,
+      // Created with Auto, so the dialog reopens with Auto on.
+      rotation: null,
+      fontSize: null,
     });
   });
 

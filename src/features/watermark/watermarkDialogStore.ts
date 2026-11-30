@@ -44,7 +44,7 @@ interface WatermarkDialogState {
   /** `pageRotation`: the copy's page /Rotate, so the look shows angles as displayed. */
   openEdit(a: WatermarkAnnotation, pageRotation?: number): void;
   close(): void;
-  /** Switching `style` also resets color and opacity to that style's defaults. */
+  /** Switching `style` also resets color and opacity to that style's defaults, and rotation/size to Auto. */
   setLook(patch: Partial<WatermarkLook>): void;
   setPageMode(mode: PageMode): void;
   setCustomPages(input: string): void;
@@ -127,8 +127,8 @@ export const useWatermarkDialog = create<WatermarkDialogState>()((set, get) => {
           text: a.text,
           color: [...a.color],
           opacity: a.opacity,
-          rotation: displayedRotation(a.rotation, pageRotation),
-          fontSize: a.fontSize,
+          rotation: a.autoRotation ? null : displayedRotation(a.rotation, pageRotation),
+          fontSize: a.autoSize ? null : a.fontSize,
         },
       });
     },
@@ -144,6 +144,9 @@ export const useWatermarkDialog = create<WatermarkDialogState>()((set, get) => {
         const d = styleDefaults(patch.style);
         next.color = patch.color ?? [...d.color];
         next.opacity = patch.opacity ?? d.opacity;
+        // The other style's angle and size make no sense here: back to Auto.
+        next.rotation = patch.rotation !== undefined ? patch.rotation : null;
+        next.fontSize = patch.fontSize !== undefined ? patch.fontSize : null;
       }
       set({ look: next });
     },
