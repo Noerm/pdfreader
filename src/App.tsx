@@ -1,6 +1,8 @@
 import { useEffect } from 'react';
 
 import { saveAs } from './features/export/saveAs';
+import { Organizer } from './features/organizer/Organizer';
+import { useOrganizer } from './features/organizer/organizerStore';
 import { PdfViewer } from './features/viewer/PdfViewer';
 import { nextZoom, Toolbar } from './features/viewer/Toolbar';
 import { WatermarkDialog } from './features/watermark/WatermarkDialog';
@@ -27,9 +29,15 @@ export function App() {
   const error = useDocumentStore((s) => s.error);
   const notice = useDocumentStore((s) => s.notice);
 
+  const organizerOpen = useOrganizer((s) => s.open);
+
   // PDFs dropped on the window are opened by Rust, which then notifies us.
+  // While Merge / Organize is open they are added to it instead of the viewer.
   useEffect(() => {
-    const unlisten = onDocumentOpened((opened) => void useDocumentStore.getState().load(opened));
+    const unlisten = onDocumentOpened((opened) => {
+      if (useOrganizer.getState().open) useOrganizer.getState().addFiles([opened]);
+      else void useDocumentStore.getState().load(opened);
+    });
     return () => void unlisten.then((stop) => stop()).catch(() => {});
   }, []);
 
@@ -37,6 +45,8 @@ export function App() {
     const onKey = (e: KeyboardEvent) => {
       // The watermark dialog handles its own keys (Esc); Delete/undo must not touch the page behind it.
       if (useWatermarkDialog.getState().open) return;
+      // Merge / Organize has its own keys and the viewer is not shown.
+      if (useOrganizer.getState().open) return;
       const docs = useDocumentStore.getState();
       const annotations = useAnnotationStore.getState();
       const key = e.key.toLowerCase();
@@ -88,6 +98,14 @@ export function App() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+
+  if (organizerOpen) {
+    return (
+      <div className="app">
+        <Organizer />
+      </div>
+    );
+  }
 
   return (
     <div className="app">

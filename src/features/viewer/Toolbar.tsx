@@ -4,6 +4,7 @@ import type { TextBoxAnnotation } from '../../plugins/tools/textBox';
 import { colorFor, SELECT_TOOL, useAnnotationStore } from '../../stores/annotationStore';
 import { useDocumentStore } from '../../stores/documentStore';
 import { saveAs } from '../export/saveAs';
+import { useOrganizer } from '../organizer/organizerStore';
 import { useWatermarkDialog } from '../watermark/watermarkDialogStore';
 import { fitWidthZoom, MAX_ZOOM, MIN_ZOOM } from './layout';
 
@@ -69,6 +70,9 @@ export function Toolbar() {
         </button>
         <button className="primary" onClick={() => void saveAs()} disabled={!hasDoc} title="Save a copy with your changes (Ctrl+S)">
           Save as…{unsaved && ' •'}
+        </button>
+        <button onClick={() => useOrganizer.getState().openOrganizer()} title="Combine several PDFs and arrange their pages">
+          Merge / Organize
         </button>
         <div className="toolbar-title" title={meta?.fileName}>
           {meta ? (meta.title ?? meta.fileName) : 'No document'}
