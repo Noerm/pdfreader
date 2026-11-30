@@ -53,6 +53,10 @@ export interface TextPrimitive {
   /** Bold / Oblique variant of the base-14 font. Default false. */
   bold?: boolean;
   italic?: boolean;
+  /** Degrees counter-clockwise about the anchor `(x, y)`. Valid if finite and |rotation| <= 360. Default 0. */
+  rotation?: number;
+  /** Fill opacity, 0..=1. Default 1. */
+  opacity?: number;
 }
 
 export interface ImagePrimitive {
@@ -138,6 +142,12 @@ export function validatePrimitive(p: DrawPrimitive, pageCount: number): string |
       }
       if (p.letterSpacing !== undefined && !(p.letterSpacing >= -10 && p.letterSpacing <= 100)) {
         return 'letterSpacing must be within -10..100';
+      }
+      if (p.rotation !== undefined && !(Number.isFinite(p.rotation) && Math.abs(p.rotation) <= 360)) {
+        return 'rotation must be within ±360';
+      }
+      if (p.opacity !== undefined && !(p.opacity >= 0 && p.opacity <= 1)) {
+        return 'opacity must be within 0..1';
       }
       return first(coord('x', p.x), coord('y', p.y), positive('width', p.width), color('colorRgb', p.colorRgb));
     case 'image':

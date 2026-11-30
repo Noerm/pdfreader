@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { createDefaultRegistry, PluginError, splitPrimitives, ToolRegistry } from '.';
+import { createDefaultRegistry, PluginError, splitPrimitives, ToolRegistry, validatePrimitive } from '.';
 import { highlightTool, type HighlightAnnotation } from './tools/highlight';
 import type { InkAnnotation } from './tools/ink';
 import { fitToBox, textBoxTool, type TextBoxAnnotation } from './tools/textBox';
@@ -207,6 +207,33 @@ describe('text box fit to printed box', () => {
     const fit = fitToBox({ cells: [{ x: 50, y: 400, width: 200, height: 0 }] }, style);
     expect(fit).toMatchObject({ x: 52, width: 196, fontSize: 11 });
     expect(fit.top).toBeUndefined();
+  });
+});
+
+describe('validatePrimitive text', () => {
+  const text = {
+    kind: 'text' as const,
+    page: 1,
+    x: 72,
+    y: 700,
+    width: 200,
+    text: 'DRAFT',
+    fontSize: 48,
+    colorRgb: [0.5, 0.5, 0.5] as const,
+  };
+
+  it('checks rotation within ±360', () => {
+    expect(validatePrimitive({ ...text, rotation: 400 }, 1)).toBe('rotation must be within ±360');
+    expect(validatePrimitive({ ...text, rotation: NaN }, 1)).toBe('rotation must be within ±360');
+  });
+
+  it('checks opacity within 0..1', () => {
+    expect(validatePrimitive({ ...text, opacity: 1.5 }, 1)).toBe('opacity must be within 0..1');
+  });
+
+  it('accepts valid rotation and opacity, and undefined defaults', () => {
+    expect(validatePrimitive({ ...text, rotation: -55, opacity: 0.2 }, 1)).toBeNull();
+    expect(validatePrimitive(text, 1)).toBeNull();
   });
 });
 
