@@ -281,3 +281,66 @@ fn dangling_references_do_not_alias_other_sources() {
         assert!(!contains_anywhere(&doc, &format!("(A{n})")), "A page {n} content pulled in");
     }
 }
+
+fn merge_with(sources: &[MergeSource], pages: &[MergePage], compression: Compression) -> ExportOutput {
+    merge(&MergeRequest { sources, pages, compression }).unwrap()
+}
+
+#[test]
+fn off_keeps_content_streams_identical() {
+    let a = fixture(2, "A");
+    let sources = [MergeSource { name: "a.pdf", bytes: &a }];
+    let out = merge_with(&sources, &[page(0, 1), page(0, 2)], Compression::Off);
+    let src = Document::load_mem(&a).unwrap();
+    let merged = Document::load_mem(&out.bytes).unwrap();
+    let src_id = src.get_pages()[&1];
+    let out_id = merged.get_pages()[&1];
+    assert_eq!(src.get_page_content(src_id).unwrap(), merged.get_page_content(out_id).unwrap());
+    // Off must leave the stream unfiltered.
+    let contents = merged.get_dictionary(out_id).unwrap().get(b"Contents").unwrap().as_reference().unwrap();
+    let stream = merged.get_object(contents).unwrap().as_stream().unwrap();
+    assert!(stream.dict.get(b"Filter").is_err());
+}
+
+#[test]
+fn lossless_is_not_larger_than_off() {
+    let mut doc = fixture_doc(3, "A");
+    let ids: Vec<ObjectId> = doc.get_pages().values().copied().collect();
+    for (n, id) in ids.iter().enumerate() {
+        // Bulk up the (unfiltered) content stream so Flate has something to win.
+        let content_id = doc.get_dictionary(*id).unwrap().get(b"Contents").unwrap().as_reference().unwrap();
+        let mut bytes = format!("BT /F1 24 Tf 72 700 Td (A{}) Tj ET\n", n + 1).into_bytes();
+        bytes.extend("0 0 m 100 100 l S\n".repeat(200).into_bytes());
+        doc.get_object_mut(content_id).unwrap().as_stream_mut().unwrap().set_content(bytes);
+
+        let mut dict = Dictionary::new();
+        dict.set("Type", Object::Name(b"XObject".to_vec()));
+        dict.set("Subtype", Object::Name(b"Image".to_vec()));
+        dict.set("Width", Object::Integer(64));
+        dict.set("Height", Object::Integer(64));
+        dict.set("ColorSpace", Object::Name(b"DeviceGray".to_vec()));
+        dict.set("BitsPerComponent", Object::Integer(8));
+        let thumb = doc.add_object(Stream::new(dict, vec![7u8; 64 * 64]));
+        let page = doc.get_dictionary_mut(*id).unwrap();
+        page.set("Thumb", Object::Reference(thumb));
+        page.set("PieceInfo", Object::Dictionary(Dictionary::new()));
+    }
+    let a = save(&mut doc);
+    let sources = [MergeSource { name: "a.pdf", bytes: &a }];
+    let pages = [page(0, 1), page(0, 2), page(0, 3)];
+    let off = merge_with(&sources, &pages, Compression::Off);
+    let lossless = merge_with(&sources, &pages, Compression::Lossless);
+    assert!(lossless.bytes.len() < off.bytes.len(), "{} !< {}", lossless.bytes.len(), off.bytes.len());
+
+    let off_doc = Document::load_mem(&off.bytes).unwrap();
+    let out = Document::load_mem(&lossless.bytes).unwrap();
+    for (&n, &id) in &out.get_pages() {
+        let dict = out.get_dictionary(id).unwrap();
+        assert!(dict.get(b"Thumb").is_err());
+        assert!(dict.get(b"PieceInfo").is_err());
+        assert_eq!(page_text(&out, n), page_text(&off_doc, n));
+    }
+    // Off keeps them.
+    let off_page = off_doc.get_dictionary(off_doc.get_pages()[&1]).unwrap();
+    assert!(off_page.get(b"Thumb").is_ok());
+}

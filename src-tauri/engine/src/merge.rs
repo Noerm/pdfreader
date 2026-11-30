@@ -374,10 +374,11 @@ fn parse_version(version: &str) -> (u32, u32) {
 }
 
 /// The single place compression levels plug in.
-// TODO(merge task 2/3): Lossless (stream/object compaction) and Normal/Strong (image
-// recompression) are filled in by later tasks; until then every level behaves like Off.
-fn apply_compression(_doc: &mut Document, level: Compression, _warnings: &mut Vec<String>) -> Result<()> {
+// TODO(merge task 3): Normal/Strong run image recompression before `lossless`.
+fn apply_compression(doc: &mut Document, level: Compression, _warnings: &mut Vec<String>) -> Result<()> {
     match level {
-        Compression::Off | Compression::Lossless | Compression::Normal | Compression::Strong => Ok(()),
+        Compression::Off => {}
+        Compression::Lossless | Compression::Normal | Compression::Strong => crate::compress::lossless(doc),
     }
+    Ok(())
 }

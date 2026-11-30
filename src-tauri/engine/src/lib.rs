@@ -3,6 +3,7 @@
 //! Pure Rust, no Tauri dependency — callable from the app, tests, benches or a future CLI.
 
 mod annots;
+mod compress;
 mod content;
 mod error;
 mod flatten;
