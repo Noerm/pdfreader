@@ -4,11 +4,16 @@ import type { AnnotationBase } from '../plugins/types';
 import type { Rgb, StandardFont } from '../plugins/primitives';
 import { onDocumentChanged } from './documentStore';
 
-/** One undoable step: `before` → `after` for a single annotation (null = absent). */
+/** `before` → `after` for a single annotation (null = absent). */
 interface Change {
   before: AnnotationBase | null;
   after: AnnotationBase | null;
+  /** z-order position a removed annotation had, so undo can put it back there. */
+  index?: number;
 }
+
+/** One undoable step: all its changes apply (and undo) together. */
+type Batch = Change[];
 
 /** Style for new text; also what the toolbar's text controls change. */
 export interface TextStyle {
@@ -44,14 +49,18 @@ interface AnnotationState {
   fitToBoxes: boolean;
   strokeWidth: number;
   fillShapes: boolean;
-  undoStack: Change[];
-  redoStack: Change[];
+  undoStack: Batch[];
+  redoStack: Batch[];
   /** Changed since the document was opened or last exported. */
   dirty: boolean;
 
   add(annotation: AnnotationBase): void;
   replace(next: AnnotationBase): void;
   remove(id: string): void;
+  /** Each of these is a single undo step. No-ops record nothing. */
+  addMany(list: AnnotationBase[]): void;
+  replaceMany(list: AnnotationBase[]): void;
+  removeMany(ids: string[]): void;
   undo(): void;
   redo(): void;
   select(id: string | null): void;
@@ -68,11 +77,32 @@ export function colorFor(colors: Record<string, Rgb>, tool: string): Rgb {
   return colors[tool] ?? DEFAULT_COLORS[tool] ?? FALLBACK_COLOR;
 }
 
-function applyChange(list: AnnotationBase[], from: AnnotationBase | null, to: AnnotationBase | null): AnnotationBase[] {
-  if (!from && to) return [...list, to];
-  if (from && !to) return list.filter((a) => a.id !== from.id);
-  if (from && to) return list.map((a) => (a.id === from.id ? to : a));
-  return list;
+/** Applies one change to `work` in place. */
+function applyInPlace(work: AnnotationBase[], from: AnnotationBase | null, to: AnnotationBase | null, at?: number) {
+  if (!from && to) {
+    if (at === undefined || at >= work.length) work.push(to);
+    else work.splice(at, 0, to);
+    return;
+  }
+  if (!from) return;
+  const i = work.findIndex((a) => a.id === from.id);
+  if (i < 0) return;
+  if (to) work[i] = to;
+  else work.splice(i, 1);
+}
+
+/** Applies (or, reversed, undoes) a whole batch on a single working copy. */
+function applyBatch(list: AnnotationBase[], batch: Batch, reverse: boolean): AnnotationBase[] {
+  const work = list.slice();
+  if (reverse) {
+    for (let i = batch.length - 1; i >= 0; i--) {
+      const c = batch[i] as Change;
+      applyInPlace(work, c.after, c.before, c.index);
+    }
+  } else {
+    for (const c of batch) applyInPlace(work, c.before, c.after);
+  }
+  return work;
 }
 
 const initial = {
@@ -85,12 +115,15 @@ const initial = {
 };
 
 export const useAnnotationStore = create<AnnotationState>()((set, get) => {
-  const record = (change: Change) => {
-    const { annotations, undoStack } = get();
+  const record = (batch: Batch) => {
+    if (batch.length === 0) return;
+    const { annotations, undoStack, selectedId } = get();
+    const next = applyBatch(annotations, batch, false);
     set({
-      annotations: applyChange(annotations, change.before, change.after),
-      undoStack: [...undoStack.slice(-(HISTORY_LIMIT - 1)), change],
+      annotations: next,
+      undoStack: [...undoStack.slice(-(HISTORY_LIMIT - 1)), batch],
       redoStack: [],
+      selectedId: next.some((a) => a.id === selectedId) ? selectedId : null,
       dirty: true,
     });
   };
@@ -104,30 +137,55 @@ export const useAnnotationStore = create<AnnotationState>()((set, get) => {
     fillShapes: false,
 
     add(annotation) {
-      record({ before: null, after: annotation });
+      record([{ before: null, after: annotation }]);
     },
 
     replace(next) {
-      const before = get().annotations.find((a) => a.id === next.id);
-      if (before && before !== next) record({ before, after: next });
+      get().replaceMany([next]);
     },
 
     remove(id) {
-      const before = get().annotations.find((a) => a.id === id);
-      if (!before) return;
-      record({ before, after: null });
-      if (get().selectedId === id) set({ selectedId: null });
+      get().removeMany([id]);
+    },
+
+    addMany(list) {
+      record(list.map((after) => ({ before: null, after })));
+    },
+
+    replaceMany(list) {
+      const byId = new Map(get().annotations.map((a) => [a.id, a]));
+      const batch: Batch = [];
+      for (const next of list) {
+        const before = byId.get(next.id);
+        if (before && before !== next) {
+          batch.push({ before, after: next });
+          byId.set(next.id, next);
+        }
+      }
+      record(batch);
+    },
+
+    removeMany(ids) {
+      const work = get().annotations.slice();
+      const batch: Batch = [];
+      for (const id of ids) {
+        const index = work.findIndex((a) => a.id === id);
+        if (index < 0) continue;
+        batch.push({ before: work[index] ?? null, after: null, index });
+        work.splice(index, 1);
+      }
+      record(batch);
     },
 
     undo() {
       const { undoStack, redoStack, annotations, selectedId } = get();
-      const change = undoStack[undoStack.length - 1];
-      if (!change) return;
-      const next = applyChange(annotations, change.after, change.before);
+      const batch = undoStack[undoStack.length - 1];
+      if (!batch) return;
+      const next = applyBatch(annotations, batch, true);
       set({
         annotations: next,
         undoStack: undoStack.slice(0, -1),
-        redoStack: [...redoStack, change],
+        redoStack: [...redoStack, batch],
         selectedId: next.some((a) => a.id === selectedId) ? selectedId : null,
         dirty: true,
       });
@@ -135,12 +193,12 @@ export const useAnnotationStore = create<AnnotationState>()((set, get) => {
 
     redo() {
       const { undoStack, redoStack, annotations, selectedId } = get();
-      const change = redoStack[redoStack.length - 1];
-      if (!change) return;
-      const next = applyChange(annotations, change.before, change.after);
+      const batch = redoStack[redoStack.length - 1];
+      if (!batch) return;
+      const next = applyBatch(annotations, batch, false);
       set({
         annotations: next,
-        undoStack: [...undoStack, change],
+        undoStack: [...undoStack, batch],
         redoStack: redoStack.slice(0, -1),
         selectedId: next.some((a) => a.id === selectedId) ? selectedId : null,
         dirty: true,
