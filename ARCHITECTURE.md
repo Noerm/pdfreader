@@ -41,6 +41,13 @@ Tauri v2 (Rust) + React/Vite (TypeScript). This document turns the decisions in
 7. **`/PieceInfo` embedding is deferred.** The sidecar works for read-only files and never touches the source.
 8. **Encrypted PDFs** can be viewed by pdf.js but are rejected for export (`ENCRYPTED`), so protection is never
    silently stripped.
+9. **Watermark / Stamp is dialog-launched.** The tool ([watermark.ts](src/plugins/tools/watermark.ts)) has
+   `ToolMeta.inToolbar: false`; it opens from its own dialog (`features/watermark/`) and creates one annotation per chosen
+   page, linked by a shared `groupId` and added as a single undo step. `TextPrimitive` gained optional `rotation`
+   (degrees CCW about the top-left anchor) and `opacity`; a stamp also emits one closed `path` border. Rust still never
+   knows about tools: it only sees rotated/transparent text and path primitives. The mark is flattened into page
+   content like every tool, so normal viewers cannot remove it, but it is still real text that a PDF editor could
+   delete. It is not a security feature.
 
 ---
 
@@ -64,6 +71,7 @@ pdfreader/
 │  │  └─ tools/                         #   one file per tool, no cross-imports between tools
 │  │     ├─ shared.ts                   #     drag-rect gesture, rect math, deserialize guards
 │  │     ├─ highlight.ts  ink.ts  textBox.ts  rectangle.ts  imageStamp.ts
+│     └─ watermark.ts                   #     Watermark / Stamp (dialog-launched, not in the toolbar)
 │  ├─ canvas/                           # pure math, no React — unit-tested
 │  │  ├─ coords.ts                      #   PDF pt ↔ CSS px ↔ backing-store px (pdf.js-compatible matrices)
 │  │  ├─ smoothing.ts                   #   Catmull-Rom + radial simplification for ink
@@ -71,6 +79,7 @@ pdfreader/
 │  ├─ features/                         # (M2–M3) UI features, each owns components + local hooks
 │  │  ├─ viewer/                        #   virtualized page list, PdfPageCanvas, TextLayer, zoom
 │  │  ├─ annotations/                   #   AnnotationOverlay (committed + live preview canvases), Toolbar
+│  │  ├─ watermark/                     #   Watermark / Stamp dialog, store, page selection
 │  │  ├─ thumbnails/                    #   sidebar thumbnails, drag-to-reorder → pageOps
 │  │  └─ export/                        #   export dialog, warnings display
 │  ├─ stores/                           # (M3) Zustand: documentStore, annotationStore, toolStore, historyStore
@@ -224,5 +233,7 @@ Backing store px (canvas.width/height)                     ← pixels actually r
   on export `pdf.saveDocument()` bytes go to Rust via `set_form_bytes` and become the export source
 - ✅ M3 core: `features/annotations/` overlay hosting the plugin tools, inline text editor, select/move/
   double-click edit, `stores/annotationStore.ts` undo/redo, Save as… (`features/export/saveAs.ts`)
+- ✅ Watermark / Stamp: dialog-launched tool, per-page annotations (one undo step), rotated/transparent text +
+  stamp border primitives, engine export test (`exports_watermark_and_stamp_primitives`)
 - ⏳ M3 remaining: autosave drafts hook, unsaved-changes prompt on close, thumbnails
 - ⏳ Post-MVP: `/Annot` writer, embedded TrueType fonts, true redaction, printing, OCR plugin

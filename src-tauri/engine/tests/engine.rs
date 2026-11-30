@@ -365,6 +365,42 @@ fn deserializes_frontend_wire_format() {
     assert_eq!(ops[0], PageOp::Rotate { page: 1, degrees: 90 });
 }
 
+#[test]
+fn exports_watermark_and_stamp_primitives() {
+    let json = r#"[
+        {"kind":"text","page":1,"x":120,"y":500,"width":1000,"text":"FOR BANK USE ONLY","fontFamily":"helvetica","fontSize":48,"colorRgb":[0.5,0.5,0.5],"lineHeight":1.2,"bold":true,"rotation":54.75,"opacity":0.2},
+        {"kind":"text","page":2,"x":200,"y":300,"width":200,"text":"HRMS","fontFamily":"helvetica","fontSize":36,"colorRgb":[0.8,0,0],"lineHeight":1.2,"bold":true,"rotation":-8,"opacity":0.85},
+        {"kind":"path","page":2,"points":[[190,340],[330,348],[322,290],[182,282]],"strokeRgba":[0.8,0,0,0.85],"strokeWidth":2.88,"closed":true},
+        {"kind":"text","page":2,"x":100,"y":200,"width":200,"text":"HRMS 中","fontFamily":"helvetica","fontSize":12,"colorRgb":[0,0,0],"lineHeight":1.2,"bold":true,"rotation":0,"opacity":0.5}
+    ]"#;
+    let prims: Vec<DrawPrimitive> = serde_json::from_str(json).unwrap();
+    let input = fixture(2);
+    let out = run(&input, &prims, &[]).unwrap();
+    assert!(out.warnings.iter().any(|w| w.contains('中')), "warnings: {:?}", out.warnings);
+
+    let doc = Document::load_mem(&out.bytes).unwrap();
+    let p1 = page_text(&doc, 1);
+    assert!(p1.contains(" cm") && p1.contains(" gs"));
+    let hex: String = "FOR BANK USE ONLY".bytes().map(|b| format!("{b:02X}")).collect();
+    assert!(p1.to_uppercase().contains(&format!("<{hex}>")), "hex text missing: {p1}");
+
+    let p2 = page_text(&doc, 2);
+    assert!(p2.lines().any(|l| l.trim() == "s"), "closed stroked path missing: {p2}");
+
+    // The stroke alpha lives in an ExtGState referenced from the page resources.
+    let page_id = doc.get_pages()[&2];
+    let resources = doc.get_dictionary(page_id).unwrap().get(b"Resources").unwrap().as_dict().unwrap();
+    let gs = resources.get(b"ExtGState").unwrap().as_dict().unwrap();
+    let has_stroke_alpha = gs.iter().any(|(_, v)| {
+        let d = match v {
+            Object::Reference(id) => doc.get_dictionary(*id).unwrap(),
+            other => other.as_dict().unwrap(),
+        };
+        d.get(b"CA").ok().and_then(|o| o.as_float().ok()).map_or(false, |f| (f - 0.85).abs() < 1e-4)
+    });
+    assert!(has_stroke_alpha, "no /CA 0.85 ExtGState in page 2 resources");
+}
+
 /// Budget: < 800 ms for 100 pages / 200 annotations. Only enforced in release builds:
 /// `cargo test -p pdf-engine --release perf_budget -- --nocapture`
 #[test]
