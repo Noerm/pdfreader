@@ -82,7 +82,7 @@ pub fn handle_dropped_files(app: AppHandle, paths: Vec<PathBuf>) {
     });
 }
 
-async fn open_path(state: &AppState, path: PathBuf) -> AppResult<DocumentMetadata> {
+pub(crate) async fn open_path(state: &AppState, path: PathBuf) -> AppResult<DocumentMetadata> {
     let (doc, meta) = blocking(move || read_and_inspect(path)).await?;
     let doc_id = state.insert(doc);
     Ok(DocumentMetadata { doc_id, ..meta })
@@ -94,6 +94,12 @@ fn read_and_inspect(path: PathBuf) -> AppResult<(OpenDocument, DocumentMetadata)
         return Err(AppError::FileTooLarge { size, limit: MAX_FILE_BYTES });
     }
     let bytes = std::fs::read(&path)?;
+    inspect_loaded(path, bytes)
+}
+
+/// Inspects bytes already in memory (read from, or just written to, `path`).
+pub(crate) fn inspect_loaded(path: PathBuf, bytes: Vec<u8>) -> AppResult<(OpenDocument, DocumentMetadata)> {
+    let size = bytes.len() as u64;
     let sha256 = sha256_hex(&bytes);
     let info = pdf_engine::inspect_bytes(&bytes)?;
 

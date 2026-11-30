@@ -4,6 +4,7 @@
 pub mod document;
 pub mod drafts;
 pub mod export;
+pub mod merge;
 
 use crate::error::{AppError, AppResult};
 

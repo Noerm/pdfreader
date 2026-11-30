@@ -50,6 +50,21 @@ export interface ExportResult {
   warnings: string[];
 }
 
+export type Compression = 'off' | 'lossless' | 'normal' | 'strong';
+export interface MergePageRef {
+  docId: string;
+  page: number;
+}
+export interface MergePayload {
+  pages: MergePageRef[];
+  compression: Compression;
+  suggestedFileName?: string;
+}
+export interface MergeResult extends ExportResult {
+  inputBytes: number;
+  opened: DocumentMetadata;
+}
+
 export interface DraftDocument {
   schemaVersion: number;
   docSha256: string;

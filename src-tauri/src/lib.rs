@@ -23,6 +23,8 @@ pub fn run() {
             commands::document::set_form_bytes,
             commands::document::close_document,
             commands::export::export_document,
+            commands::merge::pick_merge_files,
+            commands::merge::merge_documents,
             commands::drafts::save_draft,
             commands::drafts::load_draft,
             commands::drafts::delete_draft,

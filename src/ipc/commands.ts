@@ -7,7 +7,14 @@ import { invoke, type InvokeArgs, type InvokeOptions } from '@tauri-apps/api/cor
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 
 import { IpcError } from './errors';
-import type { DocumentMetadata, DraftDocument, ExportResult, SavePdfPayload } from './types';
+import type {
+  DocumentMetadata,
+  DraftDocument,
+  ExportResult,
+  MergePayload,
+  MergeResult,
+  SavePdfPayload,
+} from './types';
 
 async function call<T>(command: string, args?: InvokeArgs, options?: InvokeOptions): Promise<T> {
   try {
@@ -33,6 +40,12 @@ export const ipc = {
 
   /** Native save dialog + flatten. `null` when cancelled. */
   exportDocument: (payload: SavePdfPayload) => call<ExportResult | null>('export_document', { payload }),
+
+  /** Native multi-file picker; opens each pick. `[]` when cancelled. */
+  pickMergeFiles: () => call<DocumentMetadata[]>('pick_merge_files'),
+
+  /** Native save dialog + merge of the listed pages. `null` when cancelled. */
+  mergeDocuments: (payload: MergePayload) => call<MergeResult | null>('merge_documents', { payload }),
 
   saveDraft: (draft: DraftDocument) => call<void>('save_draft', { draft }),
   loadDraft: (sha256: string) => call<DraftDocument | null>('load_draft', { sha256 }),

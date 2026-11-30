@@ -8,6 +8,8 @@ fn main() {
             "set_form_bytes",
             "close_document",
             "export_document",
+            "pick_merge_files",
+            "merge_documents",
             "save_draft",
             "load_draft",
             "delete_draft",

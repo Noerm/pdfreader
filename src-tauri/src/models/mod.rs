@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub use pdf_engine::{DrawPrimitive, ExportMode, PageOp};
+pub use pdf_engine::{Compression, DrawPrimitive, ExportMode, PageOp};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -78,6 +78,34 @@ pub struct ExportResult {
     /// True when the user saved over the open source file; the frontend should reopen it.
     pub overwrote_source: bool,
     pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MergePageRef {
+    pub doc_id: String,
+    /// 1-based page number within that document.
+    pub page: u32,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MergePayload {
+    pub pages: Vec<MergePageRef>,
+    #[serde(default)]
+    pub compression: Compression,
+    #[serde(default)]
+    pub suggested_file_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MergeResult {
+    #[serde(flatten)]
+    pub export: ExportResult,
+    pub input_bytes: u64,
+    /// The merged file, already loaded into the app state.
+    pub opened: DocumentMetadata,
 }
 
 /// Autosaved working state. `annotations` are tool-owned JSON the backend never interprets.

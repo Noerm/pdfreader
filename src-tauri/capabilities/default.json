@@ -10,6 +10,8 @@
     "allow-set-form-bytes",
     "allow-close-document",
     "allow-export-document",
+    "allow-pick-merge-files",
+    "allow-merge-documents",
     "allow-save-draft",
     "allow-load-draft",
     "allow-delete-draft"
