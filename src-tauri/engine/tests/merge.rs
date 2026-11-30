@@ -815,3 +815,110 @@ fn lossless_drops_stray_decode_parms_on_unfiltered_streams() {
     assert!(stream.dict.get(b"Filter").is_ok(), "the content stream should have been compressed");
     assert_eq!(stream.decompressed_content().unwrap(), content);
 }
+
+#[test]
+fn names_after_unparsable_content_are_kept() {
+    // lopdf's content parser stops silently at a form feed or an out-of-range integer;
+    // viewers keep going, so /F1 must survive.
+    for page1 in [
+        "q 10 0 0 10 0 0 cm /Im1 Do Q \x0C BT /F1 12 Tf (S1) Tj ET",
+        "q 10 0 0 10 0 0 cm /Im1 Do Q BT 99999999999999999999999 0 Td /F1 12 Tf (S1) Tj ET",
+        "q 10 0 0 10 0 0 cm /Im1 Do Q BT /F#31 12 Tf (S1) Tj ET",
+    ] {
+        let pdf = shared_resources_pdf(page1, |_, _, _| {});
+        let sources = [MergeSource { name: "s.pdf", bytes: &pdf }];
+        let out = merge_with(&sources, &[page(0, 1)], Compression::Off);
+        let doc = Document::load_mem(&out.bytes).unwrap();
+        page_font(&doc, doc.get_pages()[&1]);
+        assert!(contains_anywhere(&doc, "IMAGE_ONE_KEPT__"), "{page1:?}");
+        assert!(!contains_anywhere(&doc, "IMAGE_TWO_SECRET"), "{page1:?}: still trimmed");
+    }
+}
+
+/// Page 1 draws `/Im1` plus `page1`; `extra` adds a resource user that has no `/Resources`
+/// of its own. Asserts page 1 keeps its full resources (so the otherwise unused `/Im2`).
+fn assert_keeps_full_resources(page1: &str, extra: impl FnOnce(&mut Document, ObjectId)) {
+    let content = format!("q 10 0 0 10 0 0 cm /Im1 Do Q {page1}");
+    let pdf = shared_resources_pdf(&content, |doc, _, res_id| extra(doc, res_id));
+    let sources = [MergeSource { name: "s.pdf", bytes: &pdf }];
+    let out = merge_with(&sources, &[page(0, 1)], Compression::Off);
+    let doc = Document::load_mem(&out.bytes).unwrap();
+    assert!(contains_anywhere(&doc, "IMAGE_TWO_SECRET"), "{page1:?}: page resources must be kept whole");
+}
+
+fn set_resource(doc: &mut Document, res_id: ObjectId, category: &str, name: &str, value: Object) {
+    let res = doc.get_dictionary_mut(res_id).unwrap();
+    if res.get(category.as_bytes()).is_err() {
+        res.set(category, Object::Dictionary(Dictionary::new()));
+    }
+    res.get_mut(category.as_bytes()).unwrap().as_dict_mut().unwrap().set(name, value);
+}
+
+#[test]
+fn type3_font_without_resources_keeps_page_resources() {
+    assert_keeps_full_resources("BT /T3 12 Tf (a) Tj ET", |doc, res_id| {
+        let glyph = doc.add_object(Stream::new(Dictionary::new(), b"0 0 d0 /Im2 Do".to_vec()));
+        let mut procs = Dictionary::new();
+        procs.set("a", Object::Reference(glyph));
+        let mut font = Dictionary::new();
+        font.set("Type", Object::Name(b"Font".to_vec()));
+        font.set("Subtype", Object::Name(b"Type3".to_vec()));
+        font.set("CharProcs", Object::Dictionary(procs));
+        let font = doc.add_object(font);
+        set_resource(doc, res_id, "Font", "T3", Object::Reference(font));
+    });
+}
+
+#[test]
+fn appearance_without_resources_keeps_page_resources() {
+    for in_state_dict in [false, true] {
+        assert_keeps_full_resources("", |doc, _| {
+            let ap = form(doc, b"/Im2 Do", None);
+            let mut ap_dict = Dictionary::new();
+            if in_state_dict {
+                let mut states = Dictionary::new();
+                states.set("On", Object::Reference(ap));
+                ap_dict.set("N", Object::Dictionary(states));
+            } else {
+                ap_dict.set("N", Object::Reference(ap));
+            }
+            let mut annot = Dictionary::new();
+            annot.set("Type", Object::Name(b"Annot".to_vec()));
+            annot.set("Subtype", Object::Name(b"Square".to_vec()));
+            annot.set("Rect", Object::Array(vec![0.into(), 0.into(), 10.into(), 10.into()]));
+            annot.set("AP", Object::Dictionary(ap_dict));
+            let annot = doc.add_object(annot);
+            let p1 = doc.get_pages()[&1];
+            doc.get_dictionary_mut(p1).unwrap().set("Annots", Object::Array(vec![Object::Reference(annot)]));
+        });
+    }
+}
+
+#[test]
+fn soft_mask_group_without_resources_keeps_page_resources() {
+    assert_keeps_full_resources("/GS1 gs", |doc, res_id| {
+        let group = form(doc, b"/Im2 Do", None);
+        let mut smask = Dictionary::new();
+        smask.set("S", Object::Name(b"Luminosity".to_vec()));
+        smask.set("G", Object::Reference(group));
+        let mut gs = Dictionary::new();
+        gs.set("SMask", Object::Dictionary(smask));
+        set_resource(doc, res_id, "ExtGState", "GS1", Object::Dictionary(gs));
+    });
+}
+
+#[test]
+fn tiling_pattern_without_resources_keeps_page_resources() {
+    assert_keeps_full_resources("/Pattern cs /P1 scn 0 0 10 10 re f", |doc, res_id| {
+        let mut dict = Dictionary::new();
+        dict.set("Type", Object::Name(b"Pattern".to_vec()));
+        dict.set("PatternType", Object::Integer(1));
+        dict.set("PaintType", Object::Integer(1));
+        dict.set("TilingType", Object::Integer(1));
+        dict.set("BBox", Object::Array(vec![0.into(), 0.into(), 10.into(), 10.into()]));
+        dict.set("XStep", Object::Integer(10));
+        dict.set("YStep", Object::Integer(10));
+        let pattern = doc.add_object(Stream::new(dict, b"/Im2 Do".to_vec()));
+        set_resource(doc, res_id, "Pattern", "P1", Object::Reference(pattern));
+    });
+}

@@ -26,7 +26,10 @@ struct Unreadable;
 /// that has its own `/Resources`. `/ProcSet` and unknown keys are kept. If the page's content
 /// (or that of a form that borrows the page's resources) can't be decoded, the page is left
 /// unchanged; such a form with its own resources is left unchanged on its own.
-/// Annotation appearance streams are not touched.
+/// The page (or form) is also left unchanged when something it uses draws with its
+/// resources without having its own (see [`borrows_resources`]), or when an annotation's
+/// appearance has no `/Resources` (viewers then fall back to the page's).
+/// Annotation appearance streams themselves are not touched.
 pub(crate) fn trim_page_resources(doc: &mut Document, page_id: ObjectId) {
     let Ok(page) = doc.get_dictionary(page_id) else { return };
     let Some(resources) = page.get(b"Resources").ok().and_then(|r| resolve_dict(doc, r)) else { return };
@@ -37,10 +40,11 @@ pub(crate) fn trim_page_resources(doc: &mut Document, page_id: ObjectId) {
     if walk.scan(&data, resources, &mut used).is_err() {
         return;
     }
-    let trimmed = trim(doc, resources, &used);
+    let keep_whole = borrows_resources(doc, resources, &used) || appearance_borrows(doc, page);
+    let trimmed = (!keep_whole).then(|| trim(doc, resources, &used));
     let forms = walk.forms;
 
-    if let Ok(page) = doc.get_dictionary_mut(page_id) {
+    if let (Some(trimmed), Ok(page)) = (trimmed, doc.get_dictionary_mut(page_id)) {
         page.set("Resources", Object::Dictionary(trimmed));
     }
     for (id, resources) in forms {
@@ -62,6 +66,7 @@ impl Walk<'_> {
     /// Records the names `data` uses from `resources` into `used`, following Form XObjects.
     fn scan(&mut self, data: &[u8], resources: &Dictionary, used: &mut Used) -> Result<(), Unreadable> {
         let content = Content::decode(data).map_err(|_| Unreadable)?;
+        let mut xobjects: Vec<Vec<u8>> = Vec::new();
         for op in &content.operations {
             let name_at = |i: usize| op.operands.get(i).and_then(|o| o.as_name().ok());
             let last_name = || op.operands.last().and_then(|o| o.as_name().ok());
@@ -80,8 +85,22 @@ impl Walk<'_> {
             let Some(name) = name else { continue };
             used.entry(category).or_default().insert(name.to_vec());
             if category == b"XObject" {
-                self.follow_xobject(resources, name, used)?;
+                xobjects.push(name.to_vec());
             }
+        }
+        // lopdf's parser stops silently at the first token it can't read (a form feed, an
+        // out-of-range integer), where viewers carry on. So every name that appears in the
+        // raw bytes counts as used, in every category: a superset, always safe.
+        for name in lexical_names(data) {
+            for category in CATEGORIES {
+                used.entry(category).or_default().insert(name.clone());
+            }
+            xobjects.push(name);
+        }
+        xobjects.sort();
+        xobjects.dedup();
+        for name in xobjects {
+            self.follow_xobject(resources, &name, used)?;
         }
         Ok(())
     }
@@ -128,13 +147,98 @@ impl Walk<'_> {
                     None => Err(Unreadable),
                 };
                 self.stack.pop();
-                if result.is_ok() {
+                if result.is_ok() && !borrows_resources(doc, own, &form_used) {
                     self.forms.insert(id, Some(trim(doc, own, &form_used)));
                 }
                 Ok(())
             }
         }
     }
+}
+
+/// True if a used Type 3 font, the `/G` group of a used ExtGState's soft mask, or a used
+/// tiling pattern has no `/Resources`: it then draws with `resources`, through names the
+/// content never mentions.
+fn borrows_resources(doc: &Document, resources: &Dictionary, used: &Used) -> bool {
+    let used_entries = |category: &'static [u8]| -> Vec<&Dictionary> {
+        let Some(entries) = resources.get(category).ok().and_then(|e| resolve_dict(doc, e)) else {
+            return Vec::new();
+        };
+        let Some(names) = used.get(category) else { return Vec::new() };
+        entries
+            .iter()
+            .filter(|(name, _)| names.contains(*name))
+            .filter_map(|(_, entry)| dict_of(doc, entry))
+            .collect()
+    };
+    let no_resources = |d: &Dictionary| d.get(b"Resources").is_err();
+    let type3 = used_entries(b"Font")
+        .into_iter()
+        .any(|f| matches!(f.get(b"Subtype"), Ok(Object::Name(n)) if n == b"Type3") && no_resources(f));
+    let soft_mask = used_entries(b"ExtGState").into_iter().any(|gs| {
+        gs.get(b"SMask")
+            .ok()
+            .and_then(|m| dict_of(doc, m))
+            .and_then(|m| m.get(b"G").ok())
+            .and_then(|g| dict_of(doc, g))
+            .is_some_and(no_resources)
+    });
+    let tiling = used_entries(b"Pattern")
+        .into_iter()
+        .any(|p| matches!(p.get(b"PatternType"), Ok(Object::Integer(1))) && no_resources(p));
+    type3 || soft_mask || tiling
+}
+
+/// True if an annotation on the page has a normal appearance stream (direct, or one of its
+/// states) without `/Resources`.
+fn appearance_borrows(doc: &Document, page: &Dictionary) -> bool {
+    let Some(annots) = page.get(b"Annots").ok().and_then(|a| resolve(doc, a).as_array().ok()) else {
+        return false;
+    };
+    let stream_lacks =
+        |obj: &Object| matches!(resolve(doc, obj), Object::Stream(s) if s.dict.get(b"Resources").is_err());
+    annots.iter().filter_map(|a| dict_of(doc, a)).any(|annot| {
+        let normal = annot.get(b"AP").ok().and_then(|ap| dict_of(doc, ap)).and_then(|ap| ap.get(b"N").ok());
+        let Some(normal) = normal else { return false };
+        match resolve(doc, normal) {
+            Object::Stream(_) => stream_lacks(normal),
+            Object::Dictionary(states) => states.iter().any(|(_, state)| stream_lacks(state)),
+            _ => false,
+        }
+    })
+}
+
+/// Every `/Name` token in `data`, with `#xx` escapes decoded (and also as spelled).
+fn lexical_names(data: &[u8]) -> HashSet<Vec<u8>> {
+    let is_end = |c: u8| b"\0\t\n\x0C\r ()<>[]{}/%".contains(&c);
+    let hex = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
+    let mut names = HashSet::new();
+    let mut i = 0;
+    while i < data.len() {
+        if data[i] != b'/' {
+            i += 1;
+            continue;
+        }
+        i += 1;
+        let start = i;
+        let mut name = Vec::new();
+        while i < data.len() && !is_end(data[i]) {
+            if data[i] == b'#' && i + 2 < data.len() {
+                if let (Some(hi), Some(lo)) = (hex(data[i + 1]), hex(data[i + 2])) {
+                    name.push(hi << 4 | lo);
+                    i += 3;
+                    continue;
+                }
+            }
+            name.push(data[i]);
+            i += 1;
+        }
+        if !name.is_empty() {
+            names.insert(data[start..i].to_vec());
+            names.insert(name);
+        }
+    }
+    names
 }
 
 /// An owned copy of `resources` keeping, in each name category, only the used names.
@@ -200,6 +304,22 @@ fn stream_data(stream: &Stream) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     flate2::read::ZlibDecoder::new(stream.content.as_slice()).read_to_end(&mut out).ok()?;
     Some(out)
+}
+
+fn resolve<'a>(doc: &'a Document, obj: &'a Object) -> &'a Object {
+    match obj {
+        Object::Reference(id) => doc.get_object(*id).unwrap_or(obj),
+        other => other,
+    }
+}
+
+/// The dictionary of a dictionary or stream, following one reference.
+fn dict_of<'a>(doc: &'a Document, obj: &'a Object) -> Option<&'a Dictionary> {
+    match resolve(doc, obj) {
+        Object::Dictionary(d) => Some(d),
+        Object::Stream(s) => Some(&s.dict),
+        _ => None,
+    }
 }
 
 fn resolve_dict<'a>(doc: &'a Document, obj: &'a Object) -> Option<&'a Dictionary> {
