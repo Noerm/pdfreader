@@ -20,6 +20,15 @@ pub(crate) fn lossless(doc: &mut Document) {
         }
     }
     doc.prune_objects();
+    // `compress` adds FlateDecode to unfiltered streams; parameters that belonged to no
+    // filter would then apply to it and corrupt the data.
+    for object in doc.objects.values_mut() {
+        if let Object::Stream(stream) = object {
+            if stream.dict.get(b"Filter").is_err() {
+                stream.dict.remove(b"DecodeParms");
+            }
+        }
+    }
     doc.compress();
 }
 

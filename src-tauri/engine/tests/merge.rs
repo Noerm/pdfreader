@@ -792,3 +792,26 @@ fn removed_pages_fields_under_indirect_kids_are_not_in_output() {
     assert!(contains_anywhere(&doc, "VISIBLE_ONE"), "kept field survives");
     assert!(!contains_anywhere(&doc, "SECRET"), "removed page's sibling field leaked");
 }
+
+#[test]
+fn lossless_drops_stray_decode_parms_on_unfiltered_streams() {
+    let mut doc = fixture_doc(1, "P");
+    let content_id = doc.get_dictionary(doc.get_pages()[&1]).unwrap().get(b"Contents").unwrap().as_reference().unwrap();
+    let stream = doc.get_object_mut(content_id).unwrap().as_stream_mut().unwrap();
+    let mut content = b"BT /F1 24 Tf 72 700 Td (P1) Tj ET\n".to_vec();
+    content.extend(b"0 0 m 100 100 l S\n".repeat(100));
+    stream.set_content(content.clone());
+    let mut parms = Dictionary::new();
+    parms.set("Predictor", Object::Integer(12));
+    parms.set("Columns", Object::Integer(4));
+    stream.dict.set("DecodeParms", Object::Dictionary(parms));
+    let pdf = save(&mut doc);
+
+    let sources = [MergeSource { name: "p.pdf", bytes: &pdf }];
+    let out = merge_with(&sources, &[page(0, 1)], Compression::Lossless);
+    let merged = Document::load_mem(&out.bytes).unwrap();
+    let id = merged.get_dictionary(merged.get_pages()[&1]).unwrap().get(b"Contents").unwrap().as_reference().unwrap();
+    let stream = merged.get_object(id).unwrap().as_stream().unwrap();
+    assert!(stream.dict.get(b"Filter").is_ok(), "the content stream should have been compressed");
+    assert_eq!(stream.decompressed_content().unwrap(), content);
+}

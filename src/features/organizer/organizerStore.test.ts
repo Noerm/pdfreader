@@ -73,6 +73,30 @@ describe('organizer store', () => {
     expect(st().error).toBe("Couldn't open bad.pdf: not a PDF\nCouldn't open big.pdf: too large");
   });
 
+  it('refuses password-protected files and closes them', () => {
+    st().addFiles([meta('d1', 1), { ...meta('lock', 2), encrypted: true }]);
+    expect(ids()).toBe('d1:1');
+    expect(st().files.map((f) => f.docId)).toEqual(['d1']);
+    expect(st().error).toBe("lock.pdf is password-protected and can't be merged.");
+    expect(ipc.closeDocument).toHaveBeenCalledWith('lock');
+  });
+
+  it('refuses files without pages and closes them', () => {
+    st().addFiles([meta('empty', 0)]);
+    expect(st().files).toEqual([]);
+    expect(st().error).toBe('empty.pdf has no pages.');
+    expect(ipc.closeDocument).toHaveBeenCalledWith('empty');
+  });
+
+  it('pickFiles reports refused files together with failed ones', async () => {
+    vi.mocked(ipc.pickMergeFiles).mockResolvedValueOnce({
+      opened: [meta('empty', 0)],
+      failed: [{ name: 'bad.pdf', message: 'not a PDF' }],
+    });
+    await st().pickFiles();
+    expect(st().error).toBe("empty.pdf has no pages.\nCouldn't open bad.pdf: not a PDF");
+  });
+
   it('move, undo, redo', () => {
     st().addFiles([meta('d1', 4)]);
     st().click('d1:4', plain);
@@ -142,4 +166,20 @@ describe('organizer store', () => {
     expect(st().compression).toBe('lossless');
   });
 
+  it('close hides the organizer first and closes files added while closing', async () => {
+    st().openOrganizer();
+    st().addFiles([meta('d1', 1)]);
+    let release: () => void = () => {};
+    vi.mocked(ipc.closeDocument).mockImplementationOnce(() => new Promise<void>((resolve) => (release = resolve)));
+    const closing = st().close();
+    // Drops are routed to the viewer from now on.
+    expect(st().open).toBe(false);
+    // A pick that resolves while closing still adds its files.
+    st().addFiles([meta('late', 1)]);
+    release();
+    await closing;
+    expect(ipc.closeDocument).toHaveBeenCalledWith('d1');
+    expect(ipc.closeDocument).toHaveBeenCalledWith('late');
+    expect(st().files).toEqual([]);
+  });
 });

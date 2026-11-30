@@ -87,8 +87,20 @@ export const useOrganizer = create<OrganizerState>()((set, get) => {
       const known = new Set(files.map((f) => f.docId));
       const added: OrgFile[] = [];
       const newPages: PageRef[] = [];
+      const refused: string[] = [];
       for (const m of metas) {
         if (known.has(m.docId)) continue;
+        const problem = m.encrypted
+          ? `${m.fileName} is password-protected and can't be merged.`
+          : m.pageCount === 0
+            ? `${m.fileName} has no pages.`
+            : null;
+        if (problem) {
+          // Never listed in `files`, so close() would not release it: do it now.
+          refused.push(problem);
+          void ipc.closeDocument(m.docId).catch(() => {});
+          continue;
+        }
         known.add(m.docId);
         added.push({
           docId: m.docId,
@@ -100,8 +112,8 @@ export const useOrganizer = create<OrganizerState>()((set, get) => {
           newPages.push({ id: `${m.docId}:${page}`, docId: m.docId, page });
         }
       }
-      if (added.length === 0) return;
-      commit([...get().pages, ...newPages], { files: [...files, ...added] });
+      if (added.length > 0) commit([...get().pages, ...newPages], { files: [...files, ...added] });
+      if (refused.length > 0) set({ error: refused.join('\n') });
     },
 
     async pickFiles() {
@@ -175,8 +187,16 @@ export const useOrganizer = create<OrganizerState>()((set, get) => {
 
     async close(keepDocId) {
       const { files } = get();
-      await Promise.allSettled(files.filter((f) => f.docId !== keepDocId).map((f) => ipc.closeDocument(f.docId)));
+      // Hidden first, so documents dropped meanwhile go to the viewer, not to this store.
+      set({ open: false });
+      const release = (list: OrgFile[]) =>
+        Promise.allSettled(list.filter((f) => f.docId !== keepDocId).map((f) => ipc.closeDocument(f.docId)));
+      await release(files);
+      // Files added while closing (a pick that resolved late) would otherwise leak.
+      const closed = new Set(files.map((f) => f.docId));
+      const late = get().files.filter((f) => !closed.has(f.docId));
       set(initial());
+      await release(late);
     },
   };
 });
