@@ -6,6 +6,7 @@
 
 import { ipc } from '../../ipc/commands';
 import { loadPdf, type PDFDocumentProxy } from '../viewer/pdfjs';
+import { createLimiter } from './limiter';
 
 const MAX_CONCURRENT = 4;
 
@@ -17,19 +18,8 @@ interface DocEntry {
 
 const docs = new Map<string, DocEntry>();
 
-// A tiny FIFO limiter so a 500-page grid doesn't render everything at once.
-let active = 0;
-const waiting: (() => void)[] = [];
-async function limited<T>(task: () => Promise<T>): Promise<T> {
-  if (active >= MAX_CONCURRENT) await new Promise<void>((resolve) => waiting.push(resolve));
-  active++;
-  try {
-    return await task();
-  } finally {
-    active--;
-    waiting.shift()?.();
-  }
-}
+// So a 500-page grid doesn't render everything at once.
+const limited = createLimiter(MAX_CONCURRENT);
 
 class ThumbnailReleasedError extends Error {
   constructor() {

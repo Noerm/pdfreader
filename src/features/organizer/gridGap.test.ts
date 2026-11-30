@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { autoScrollStep, findGap, type TileRect } from './gridGap';
+import { autoScrollStep, findGap, insertionBarX, type TileRect } from './gridGap';
 import { fileNameOf, formatSavedNotice } from './savedNotice';
 
 /** 3 columns of 100x150 tiles with 10px gaps; `n` tiles. */
@@ -55,6 +55,21 @@ describe('findGap', () => {
     const rects = [0, 1, 2].map((i) => ({ left: 0, top: i * 160, right: 100, bottom: i * 160 + 150 }));
     expect(findGap(rects, 70, 170)).toMatchObject({ index: 2 });
     expect(findGap(rects, 20, 170)).toMatchObject({ index: 1 });
+  });
+});
+
+describe('insertion bar', () => {
+  it('reports which side of the tile edge the gap is on', () => {
+    expect(findGap(grid(6), 10, 50)).toMatchObject({ index: 0, x: 0, side: 'before' });
+    expect(findGap(grid(6), 300, 50)).toMatchObject({ index: 3, x: 320, side: 'after' });
+  });
+
+  it('sits centred in the grid gap before a tile and after the last tile of a row', () => {
+    // Tiles are 10px apart: the bar between tile 0 (right 100) and tile 1 (left 110) is at 105.
+    expect(insertionBarX(findGap(grid(6), 120, 50)!, 5)).toBe(105);
+    // After the row's last tile (right 320) it is half a gap to the right, not to the left.
+    expect(insertionBarX(findGap(grid(6), 300, 50)!, 5)).toBe(325);
+    expect(insertionBarX(findGap(grid(4), 250, 200)!, 5)).toBe(105);
   });
 });
 

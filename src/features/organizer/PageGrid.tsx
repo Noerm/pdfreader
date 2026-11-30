@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent } from 'react';
 
-import { autoScrollStep, findGap, type Gap } from './gridGap';
+import { autoScrollStep, findGap, insertionBarX, type Gap } from './gridGap';
 import { useOrganizer } from './organizerStore';
 import { PageThumb } from './PageThumb';
 
@@ -78,7 +78,7 @@ export function PageGrid() {
       }
       const same =
         next === current ||
-        (next !== null && current !== null && next.index === current.index && next.x === current.x && next.top === current.top);
+        (next !== null && current !== null && next.index === current.index && next.x === current.x && next.side === current.side && next.top === current.top);
       current = next;
       if (!same) setGap(next);
     };
@@ -175,7 +175,7 @@ export function PageGrid() {
           <div
             className="org-insert"
             aria-hidden="true"
-            style={{ left: gap.x - HALF_GAP, top: gap.top, height: gap.bottom - gap.top }}
+            style={{ left: insertionBarX(gap, HALF_GAP), top: gap.top, height: gap.bottom - gap.top }}
           />
         )}
       </div>

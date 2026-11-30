@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 
 import { ipc } from '../../ipc/commands';
 import type { Compression, MergeResult } from '../../ipc/types';
@@ -69,6 +69,19 @@ export function Organizer() {
   const [saving, setSaving] = useState(false);
   const [result, setResult] = useState<MergeResult | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  /**
+   * The saved result whose backend document this screen still owns (null once it was opened in
+   * the editor or discarded). A ref, so a save that finishes late never acts on a stale copy.
+   */
+  const ownedResult = useRef<MergeResult | null>(null);
+  const unmounted = useRef(false);
+  useEffect(() => {
+    unmounted.current = false;
+    return () => {
+      unmounted.current = true;
+      discardOwnedResult();
+    };
+  }, []);
 
   useOrganizerKeys();
 
@@ -79,10 +92,13 @@ export function Organizer() {
   }, [pages]);
   const chips = files.filter((f) => (pageCounts.get(f.docId) ?? 0) > 0);
 
-  /** The previous result's document is open in the backend; close it unless it's being opened. */
-  const discardResult = (r: MergeResult | null) => {
-    if (r) void ipc.closeDocument(r.opened.docId).catch(() => {});
-  };
+  /** A saved result's document is open in the backend; close it unless it was opened in the editor. */
+  const closeResultDocument = (r: MergeResult) => void ipc.closeDocument(r.opened.docId).catch(() => {});
+  function discardOwnedResult() {
+    const r = ownedResult.current;
+    ownedResult.current = null;
+    if (r) closeResultDocument(r);
+  }
 
   const save = async () => {
     setSaving(true);
@@ -92,31 +108,35 @@ export function Organizer() {
         pages: useOrganizer.getState().pages.map(({ docId, page }) => ({ docId, page })),
         compression: useOrganizer.getState().compression,
       });
-      if (merged) {
-        discardResult(result);
-        setResult(merged);
-      }
+      if (!merged) return;
+      // Closed while saving: nobody can open this result any more.
+      if (unmounted.current) return closeResultDocument(merged);
+      discardOwnedResult();
+      ownedResult.current = merged;
+      setResult(merged);
     } catch (e) {
-      setSaveError(errorMessage(e));
+      if (!unmounted.current) setSaveError(errorMessage(e));
     } finally {
-      setSaving(false);
+      if (!unmounted.current) setSaving(false);
     }
   };
 
   const allDocIds = () => useOrganizer.getState().files.map((f) => f.docId);
 
   const close = async () => {
-    discardResult(result);
+    discardOwnedResult();
     await releaseThumbnails(allDocIds());
     await useOrganizer.getState().close(useDocumentStore.getState().meta?.docId);
   };
 
   const openInEditor = async () => {
-    if (!result) return;
-    const keep = result.opened.docId;
+    const r = ownedResult.current;
+    if (!r) return;
+    // The viewer owns it from now on: never discard it.
+    ownedResult.current = null;
     await releaseThumbnails(allDocIds());
-    await useOrganizer.getState().close(keep);
-    await useDocumentStore.getState().load(result.opened);
+    await useOrganizer.getState().close(r.opened.docId);
+    await useDocumentStore.getState().load(r.opened);
   };
 
   const error = saveError ?? storeError;
@@ -178,7 +198,7 @@ export function Organizer() {
           >
             {saving ? 'Saving…' : 'Save as…'}
           </button>
-          <button onClick={() => void close()} title="Close Merge / Organize">
+          <button onClick={() => void close()} disabled={saving} title="Close Merge / Organize">
             Close
           </button>
         </div>
@@ -210,10 +230,13 @@ export function Organizer() {
             )}
           </div>
           <div className="group">
-            <button onClick={() => void openInEditor()}>Open in editor</button>
+            <button onClick={() => void openInEditor()} disabled={saving}>
+              Open in editor
+            </button>
             <button
+              disabled={saving}
               onClick={() => {
-                discardResult(result);
+                discardOwnedResult();
                 setResult(null);
               }}
             >

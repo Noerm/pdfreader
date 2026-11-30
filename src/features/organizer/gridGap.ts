@@ -10,8 +10,13 @@ export interface TileRect {
 export interface Gap {
   /** Insertion index 0..rects.length into the tile order. */
   index: number;
-  /** Where to draw the vertical insertion bar (same coordinate space as the rects). */
+  /**
+   * The tile edge the gap is next to (same coordinate space as the rects): the left edge of
+   * the tile after the gap (`side: 'before'`), or the right edge of the row's last tile
+   * (`side: 'after'`). The bar belongs half a grid gap outside this edge.
+   */
   x: number;
+  side: 'before' | 'after';
   top: number;
   bottom: number;
 }
@@ -42,11 +47,16 @@ export function findGap(rects: readonly TileRect[], x: number, y: number): Gap |
 
   for (const i of row) {
     const r = rects[i]!;
-    if (x < (r.left + r.right) / 2) return { index: i, x: r.left, top: r.top, bottom: r.bottom };
+    if (x < (r.left + r.right) / 2) return { index: i, x: r.left, side: 'before', top: r.top, bottom: r.bottom };
   }
   const last = row[row.length - 1]!;
   const r = rects[last]!;
-  return { index: last + 1, x: r.right, top: r.top, bottom: r.bottom };
+  return { index: last + 1, x: r.right, side: 'after', top: r.top, bottom: r.bottom };
+}
+
+/** Where to draw the insertion bar: centred in the grid gap next to the tile edge. */
+export function insertionBarX(gap: Pick<Gap, 'x' | 'side'>, halfGap: number): number {
+  return gap.side === 'before' ? gap.x - halfGap : gap.x + halfGap;
 }
 
 /** Pixels per animation frame to scroll when the pointer is `edge`px or closer to a border. */
