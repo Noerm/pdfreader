@@ -49,6 +49,20 @@ Tauri v2 (Rust) + React/Vite (TypeScript). This document turns the decisions in
    knows about tools: it only sees rotated/transparent text and path primitives. The mark is flattened into page
    content like every tool, so normal viewers cannot remove it, but it is still real text that a PDF editor could
    delete. It is not a security feature.
+10. **Merge / Organize is a separate engine path, not an export.** `pdf_engine::merge` copies the chosen pages from
+    several sources, in order, into a new document (`merge.rs`). Outlines (bookmarks), AcroForm fields, named
+    destinations and `/OpenAction` are **dropped** and a warning is returned per source
+    (`Bookmarks and fillable form fields from <file> are not carried over.`). Unselected pages, their annotations and
+    form data, and any references left dangling are removed, so deleted content is truly gone. Encrypted sources are
+    refused, as in export. The app command refuses to overwrite any of the source files.
+11. **Compression levels** (`compress.rs`, `image_codec.rs`): Off, Lossless (default: strip `/Thumb` and `/PieceInfo`,
+    prune unused objects, Flate-compress unfiltered streams), Normal (JPEG q75, 150 DPI) and Strong (q50, 100 DPI). A
+    re-encoded image is kept **only if it is smaller**, is never upscaled, and ineligible images (CMYK, ICC/Indexed,
+    JBIG2, masked, over 64 MP, ...) are left untouched by the lossy pass. This added the `image` crate to the engine
+    (the dev profile builds the image stack at opt-level 3 so debug runs stay usable).
+12. **The organizer drags with pointer events.** HTML5 drag and drop is blocked in WebView2 while Tauri's
+    `dragDropEnabled` is on, so `features/organizer/` implements dragging itself. While the organizer is open, files
+    dropped on the window are added to it instead of being opened as documents.
 
 ---
 
@@ -82,6 +96,7 @@ pdfreader/
 │  │  ├─ annotations/                   #   AnnotationOverlay (committed + live preview canvases), Toolbar
 │  │  ├─ watermark/                     #   Watermark / Stamp dialog, store, page selection
 │  │  ├─ thumbnails/                    #   sidebar thumbnails, drag-to-reorder → pageOps
+│  │  ├─ organizer/                     #   Merge / Organize: arrange.ts, organizerStore, PageGrid/PageThumb, gridGap, limiter, thumbnails
 │  │  └─ export/                        #   export dialog, warnings display
 │  ├─ stores/                           # (M3) Zustand: documentStore, annotationStore, toolStore, historyStore
 │  └─ hooks/                            # (M2) usePageVisibility, useDevicePixelRatio, useShortcuts, useAutosave
@@ -99,6 +114,7 @@ pdfreader/
    │  └─ commands/                      # thin #[tauri::command] adapters; no PDF logic here
    │     ├─ document.rs                 #   open_document, read_document_bytes, close_document, drop handling
    │     ├─ export.rs                   #   export_document (save dialog → engine on blocking pool → atomic write)
+   │     ├─ merge.rs                    #   pick_merge_files, merge_documents (save dialog → engine merge → atomic write)
    │     └─ drafts.rs                   #   save_draft, load_draft, delete_draft
    └─ engine/                           # `pdf-engine` crate: pure Rust, NO tauri dependency
       ├─ src/lib.rs                     #   export(), inspect()
@@ -106,6 +122,8 @@ pdfreader/
       ├─ src/writer.rs                  #   PageWriter trait (Flatten | Annotations)
       ├─ src/flatten.rs                 #   content-stream writer, ExtGState/Font/XObject caches
       ├─ src/annots.rs                  #   /Annot writer (post-MVP stub, mapping documented)
+      ├─ src/merge.rs                   #   merge(): pages from several sources, drops outlines/AcroForm with a warning
+      ├─ src/compress.rs  image_codec.rs #   compression levels Off/Lossless/Normal/Strong, JPEG re-encode if smaller
       ├─ src/page_ops.rs                #   rotate / delete / reorder + page-tree rebuild
       ├─ src/resources.rs               #   inherited attributes, page-local resource merging
       ├─ src/text.rs  image.rs  content.rs  pdfobj.rs  inspect.rs  error.rs
@@ -129,6 +147,8 @@ files are opened from the OS event. A compromised webview therefore cannot read 
 | `read_document_bytes` | `{ docId }` | `ArrayBuffer` | raw `ipc::Response`, fed to `pdfjs.getDocument({ data })` |
 | `close_document` | `{ docId }` | `void` | frees bytes |
 | `export_document` | `{ payload: SavePdfPayload }` | `ExportResult \| null` | save dialog, engine runs on blocking pool |
+| `pick_merge_files` | — | `DocumentMetadata[]` | multi-select picker; empty = cancelled |
+| `merge_documents` | `{ payload: MergePayload }` | `MergeResult \| null` | save dialog, merge on blocking pool, atomic write; refuses to overwrite a source; result includes `inputBytes` and `opened` (the merged file already loaded) |
 | `save_draft` | `{ draft: DraftDocument }` | `void` | atomic write |
 | `load_draft` | `{ sha256 }` | `DraftDocument \| null` | sha256 validated as 64 hex chars (no path traversal) |
 | `delete_draft` | `{ sha256 }` | `void` | |
@@ -216,7 +236,7 @@ Backing store px (canvas.width/height)                     ← pixels actually r
 
 | # | Milestone | Done when |
 |---|---|---|
-| 1 | Tauri init + security | App launches; capability lists only our 7 commands; CSP blocks remote scripts; open/save dialogs are Rust-side; a path string sent via devtools `invoke` cannot read a file |
+| 1 | Tauri init + security | App launches; capability lists only our 10 commands; CSP blocks remote scripts; open/save dialogs are Rust-side; a path string sent via devtools `invoke` cannot read a file |
 | 2 | PDF.js pipeline + virtualization | 500-page / 150 MB file scrolls at 60 FPS; heap < 350 MB after scrolling end-to-end; zoom 25–400 % stays crisp at DPR 1, 1.5, 2; text selectable |
 | 3 | Overlay + undo/redo | 5 tools working; annotation positions identical at every zoom and after window resize/rotation; undo/redo across add/move/delete/page ops; pointer-to-pixel < 16 ms (Performance panel) |
 | 4 | Rust engine | `cargo test` green; `perf_budget` test < 800 ms in release; exported file opens in Acrobat, Chrome, Edge, and macOS Preview with matching visuals |
@@ -236,5 +256,7 @@ Backing store px (canvas.width/height)                     ← pixels actually r
   double-click edit, `stores/annotationStore.ts` undo/redo, Save as… (`features/export/saveAs.ts`)
 - ✅ Watermark / Stamp: dialog-launched tool, per-page annotations (one undo step), rotated/transparent text +
   stamp border primitives, engine export test (`exports_watermark_and_stamp_primitives`)
+- ✅ Merge / Organize: toolbar "Merge / Organize" opens a page grid (reorder, rotate, delete, add files, drop files),
+  engine `merge` + compression levels, `pick_merge_files` / `merge_documents` commands, engine and frontend tests
 - ⏳ M3 remaining: autosave drafts hook, unsaved-changes prompt on close, thumbnails
 - ⏳ Post-MVP: `/Annot` writer, embedded TrueType fonts, true redaction, printing, OCR plugin
