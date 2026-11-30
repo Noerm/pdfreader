@@ -106,6 +106,8 @@ fn text(page: u32, s: &str) -> DrawPrimitive {
         letter_spacing: 0.0,
         bold: false,
         italic: false,
+        rotation: 0.0,
+        opacity: 1.0,
     })
 }
 
@@ -305,6 +307,38 @@ fn bold_and_italic_use_their_own_base_fonts() {
 }
 
 #[test]
+fn rotated_transparent_text_uses_cm_and_gs() {
+    let input = fixture(1);
+    let mut t = text(1, "FOR BANK USE ONLY");
+    if let DrawPrimitive::Text(p) = &mut t { p.rotation = 90.0; p.opacity = 0.25; }
+    let out = run(&input, &[t], &[]).unwrap();
+    let doc = Document::load_mem(&out.bytes).unwrap();
+    let c = page_text(&doc, 1);
+    assert!(c.contains("0 1 -1 0 72 600 cm"));
+    assert!(c.contains(" gs"));
+    assert!(c.contains("1 0 0 1 0 -8.616 Tm"));
+}
+
+#[test]
+fn default_rotation_and_opacity_are_byte_identical() {
+    let input = fixture(1);
+    let out = run(&input, &[text(1, "Hello")], &[]).unwrap();
+    let c = page_text(&Document::load_mem(&out.bytes).unwrap(), 1);
+    assert!(!c.contains(" cm") && !c.contains(" gs"));
+    assert!(c.contains("1 0 0 1 72 591.384 Tm"));
+}
+
+#[test]
+fn rejects_bad_rotation_and_opacity() {
+    let input = fixture(1);
+    for (rot, op) in [(f64::NAN, 1.0), (400.0, 1.0), (0.0, 1.5), (0.0, -0.1)] {
+        let mut t = text(1, "x");
+        if let DrawPrimitive::Text(p) = &mut t { p.rotation = rot; p.opacity = op; }
+        assert!(run(&input, &[t], &[]).is_err());
+    }
+}
+
+#[test]
 fn deserializes_frontend_wire_format() {
     use base64::{engine::general_purpose::STANDARD, Engine};
     let json = format!(
@@ -312,12 +346,20 @@ fn deserializes_frontend_wire_format() {
         {{"kind":"rect","page":1,"x":1,"y":2,"width":3,"height":4,"fillRgba":[1,1,0,0.35],"blendMode":"multiply"}},
         {{"kind":"path","page":1,"points":[[1,2],[3,4]],"strokeRgba":[0,0,0,1],"strokeWidth":2,"lineCap":"round"}},
         {{"kind":"text","page":1,"x":1,"y":2,"width":100,"text":"Hi","fontFamily":"helvetica","fontSize":12,"colorRgb":[0,0,0],"lineHeight":1.2,"letterSpacing":2.5}},
+        {{"kind":"text","page":1,"x":1,"y":2,"width":100,"text":"Hi","fontSize":12,"colorRgb":[0,0,0],"rotation":30,"opacity":0.5}},
         {{"kind":"image","page":1,"x":1,"y":2,"width":3,"height":4,"dataBase64":"{}","format":"png"}}
     ]"#,
         STANDARD.encode(tiny_png())
     );
     let prims: Vec<DrawPrimitive> = serde_json::from_str(&json).unwrap();
-    assert_eq!(prims.len(), 4);
+    assert_eq!(prims.len(), 5);
+    match (&prims[2], &prims[3]) {
+        (DrawPrimitive::Text(a), DrawPrimitive::Text(b)) => {
+            assert_eq!((a.rotation, a.opacity), (0.0, 1.0));
+            assert_eq!((b.rotation, b.opacity), (30.0, 0.5));
+        }
+        _ => panic!("expected text primitives"),
+    }
     let ops: Vec<PageOp> =
         serde_json::from_str(r#"[{"op":"rotate","page":1,"degrees":90},{"op":"reorder","from":1,"to":2}]"#).unwrap();
     assert_eq!(ops[0], PageOp::Rotate { page: 1, degrees: 90 });

@@ -189,6 +189,16 @@ impl PageWriter for FlattenWriter {
                     let first_baseline = t.y - t.font_family.ascent() * t.font_size / 1000.0;
 
                     out.raw("q");
+                    let transformed = t.rotation != 0.0 || t.opacity < 1.0;
+                    if transformed {
+                        if let Some(gs) = self.graphics_state(doc, t.opacity, 1.0, BlendMode::Normal) {
+                            register(&mut used, "ExtGState", &gs);
+                            out.raw(&format!("/{} gs", gs.0));
+                        }
+                        let (sin, cos) = t.rotation.to_radians().sin_cos();
+                        let r6 = |v: f64| (v * 1e6).round() / 1e6;
+                        out.op(&[r6(cos), r6(sin), r6(-sin), r6(cos), t.x, t.y], "cm");
+                    }
                     out.raw("BT");
                     out.raw(&format!("/{} {} Tf", font.0, fmt_num(t.font_size)));
                     out.op(&[t.font_size * t.line_height], "TL");
@@ -196,7 +206,11 @@ impl PageWriter for FlattenWriter {
                         out.op(&[t.letter_spacing], "Tc");
                     }
                     out.op(&rgb(&t.color_rgb), "rg");
-                    out.op(&[1.0, 0.0, 0.0, 1.0, t.x, first_baseline], "Tm");
+                    if transformed {
+                        out.op(&[1.0, 0.0, 0.0, 1.0, 0.0, first_baseline - t.y], "Tm");
+                    } else {
+                        out.op(&[1.0, 0.0, 0.0, 1.0, t.x, first_baseline], "Tm");
+                    }
                     let mut replaced = Vec::new();
                     for (i, line) in lines.iter().enumerate() {
                         if i > 0 {

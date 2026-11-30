@@ -108,6 +108,16 @@ pub struct TextPrimitive {
     pub bold: bool,
     #[serde(default)]
     pub italic: bool,
+    /// Degrees counter-clockwise about the anchor `(x, y)`.
+    #[serde(default)]
+    pub rotation: f64,
+    /// Fill opacity, 0..=1.
+    #[serde(default = "default_opacity")]
+    pub opacity: f32,
+}
+
+fn default_opacity() -> f32 {
+    1.0
 }
 
 fn default_line_height() -> f64 {
@@ -229,6 +239,12 @@ impl DrawPrimitive {
                     return Err(fail("letterSpacing must be within -10..=100".into()));
                 }
                 color("colorRgb", &t.color_rgb[..])?;
+                if !t.rotation.is_finite() || t.rotation.abs() > 360.0 {
+                    return Err(fail("rotation must be within ±360".into()));
+                }
+                if !(0.0..=1.0).contains(&t.opacity) {
+                    return Err(fail("opacity must be within 0..=1".into()));
+                }
             }
             DrawPrimitive::Image(i) => {
                 coord("x", i.x)?;
