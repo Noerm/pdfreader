@@ -28,6 +28,7 @@ import { findPrintedBox } from './findPrintedBox';
 import { InlineTextEditor } from './InlineTextEditor';
 import { newAnnotationId, pageBounds } from './pageBounds';
 import { pickImageFile } from './pickImage';
+import { pickCandidates, type PickPurpose } from './pickRule';
 
 interface Props {
   page: PageInfo;
@@ -170,12 +171,13 @@ export const AnnotationOverlay = memo(function AnnotationOverlay({ page, scale, 
   // on the page, so it runs before the text/form layers (and the active tool) and only swallows
   // events that grab an annotation. In Select mode any annotation can be grabbed; with a drawing
   // tool only the selected one, so e.g. a just-typed text box can be adjusted straight away.
+  // Diagonal watermarks are only reachable by double-click (see pickRule.ts).
   useEffect(() => {
     const pageEl = root.current?.parentElement;
     if (!pageEl) return;
     const selectMode = activeTool === SELECT_TOOL;
 
-    const pick = (e: MouseEvent): Grab | null => {
+    const pick = (e: MouseEvent, purpose: PickPurpose): Grab | null => {
       const point = toToolEvent(e as PointerEvent).point;
       const selected = annotations.find((a) => a.id === selectedId);
       const selectedTool = selected && registry.get(selected.tool);
@@ -188,7 +190,7 @@ export const AnnotationOverlay = memo(function AnnotationOverlay({ page, scale, 
         }
       }
       const tolerance = HIT_TOLERANCE_PX / scale;
-      const candidates = selectMode ? annotations : selected ? [selected] : [];
+      const candidates = pickCandidates(annotations, { selectMode, selectedId, purpose });
       for (let i = candidates.length - 1; i >= 0; i--) {
         const a = candidates[i]!;
         const tool = registry.get(a.tool);
@@ -210,12 +212,12 @@ export const AnnotationOverlay = memo(function AnnotationOverlay({ page, scale, 
       grab?.handle?.cursor ?? (grab?.tool.translate ? 'move' : selectMode && grab ? 'pointer' : null);
 
     const onHover = (e: PointerEvent) => {
-      if (e.buttons === 0 && !editor) setCursor(cursorFor(pick(e)));
+      if (e.buttons === 0 && !editor) setCursor(cursorFor(pick(e, 'press')));
     };
 
     const onPointerDown = (e: PointerEvent) => {
       if (e.button !== 0 || editor) return;
-      const found = pick(e);
+      const found = pick(e, 'press');
       const store = useAnnotationStore.getState();
       if (!found) {
         store.select(null);
@@ -249,7 +251,7 @@ export const AnnotationOverlay = memo(function AnnotationOverlay({ page, scale, 
     };
 
     const onDoubleClick = (e: MouseEvent) => {
-      const found = pick(e);
+      const found = pick(e, 'open');
       if (found?.a.tool === 'watermark') {
         e.preventDefault();
         e.stopPropagation();

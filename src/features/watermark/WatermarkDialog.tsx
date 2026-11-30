@@ -24,7 +24,7 @@ const clamp = (v: number, [min, max]: readonly [number, number]) => Math.min(max
 
 /**
  * Watermark / Stamp dialog. New: pick text, look and pages, then Apply adds one linked copy per
- * page. Edit (double-click a copy): restyle that copy or its whole group, or remove the group.
+ * page. Edit (double-click a copy): restyle that copy or its whole group, or remove it or the group.
  * The look is previewed live on the page while the dialog is open.
  */
 export function WatermarkDialog() {
@@ -265,6 +265,9 @@ function DialogBody() {
             <>
               <button className="wm-danger" onClick={() => dialog.removeGroup()}>
                 Remove from all pages
+              </button>
+              <button className="wm-danger" onClick={() => dialog.removeThisPage()}>
+                Remove from this page
               </button>
               <span className="wm-spacer" />
               <button onClick={() => dialog.close()}>Cancel</button>

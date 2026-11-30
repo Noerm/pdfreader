@@ -165,6 +165,19 @@ describe('watermark dialog store', () => {
     expect(annotations()).toEqual(before);
   });
 
+  it('removeThisPage removes only the edited copy, as one undo step', () => {
+    const { groupA } = twoGroups();
+    const before = annotations();
+    dialog().openEdit(groupA[1]!);
+    dialog().removeThisPage();
+
+    expect(annotations()).toEqual(before.filter((a) => a.id !== groupA[1]!.id));
+    expect(dialog().open).toBe(false);
+    expect(useAnnotationStore.getState().undoStack.length).toBeGreaterThan(0);
+    useAnnotationStore.getState().undo();
+    expect(annotations()).toEqual(before);
+  });
+
   it('builds the preview from the look and clears it on close', () => {
     dialog().openNew();
     dialog().setLook({ text: 'DRAFT' });

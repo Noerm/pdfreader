@@ -55,6 +55,8 @@ interface WatermarkDialogState {
   applyToGroup(pageBounds: PageBounds): ActionResult;
   /** Edit mode: remove every copy in the group, as one undo step. */
   removeGroup(): void;
+  /** Edit mode: remove only the edited copy, as one undo step. */
+  removeThisPage(): void;
 }
 
 const styleDefaults = (style: WatermarkStyle) => (style === 'stamp' ? STAMP_DEFAULTS : DIAGONAL_DEFAULTS);
@@ -202,6 +204,12 @@ export const useWatermarkDialog = create<WatermarkDialogState>()((set, get) => {
     removeGroup() {
       const { editing } = get();
       if (editing) useAnnotationStore.getState().removeMany(groupOf(editing).map((a) => a.id));
+      get().close();
+    },
+
+    removeThisPage() {
+      const edited = current();
+      if (edited) useAnnotationStore.getState().removeMany([edited.id]);
       get().close();
     },
   };
