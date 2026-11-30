@@ -8,6 +8,7 @@ mod error;
 mod flatten;
 mod image;
 mod inspect;
+mod merge;
 mod page_ops;
 mod pdfobj;
 mod primitives;
@@ -21,6 +22,7 @@ use lopdf::Document;
 
 pub use error::{EngineError, Result};
 pub use inspect::{DocumentInfo, PageGeometry};
+pub use merge::*;
 pub use primitives::*;
 pub use text::{encode_winansi, wrap_lines};
 pub use writer::{ExportMode, PageWriter};
@@ -43,7 +45,7 @@ pub struct ExportOutput {
 pub fn load(bytes: &[u8]) -> Result<Document> {
     let doc = Document::load_mem(bytes).map_err(|e| EngineError::Parse(e.to_string()))?;
     if doc.trailer.has(b"Encrypt") {
-        return Err(EngineError::Encrypted);
+        return Err(EngineError::Encrypted { name: None });
     }
     Ok(doc)
 }
