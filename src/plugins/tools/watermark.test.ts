@@ -62,11 +62,39 @@ describe('watermark geometry', () => {
 
   it('stamp sits inside top-right inset', () => {
     const bounds = { x: 20, y: 30, width: 595, height: 842 };
-    const b = watermarkTool.bounds(createWatermark(stampLook, 1, bounds, ids));
-    expect(b.x + b.width).toBeLessThanOrEqual(bounds.x + bounds.width - 36 + 0.01);
-    expect(b.y + b.height).toBeLessThanOrEqual(bounds.y + bounds.height - 36 + 0.01);
+    const right = bounds.x + bounds.width - 36;
+    const top = bounds.y + bounds.height - 36;
+    const a = createWatermark(stampLook, 1, bounds, ids);
+    const b = watermarkTool.bounds(a);
+    expect(b.x + b.width).toBeLessThanOrEqual(right + 0.01);
+    expect(b.y + b.height).toBeLessThanOrEqual(top + 0.01);
     expect(b.x).toBeGreaterThan(bounds.x);
     expect(b.y).toBeGreaterThan(bounds.y);
+    // The drawn border (path corners grown by half the stroke) stays inside the inset too.
+    const border = watermarkTool.compileToPrimitives(a).find((p): p is PathPrimitive => p.kind === 'path')!;
+    const half = border.strokeWidth / 2;
+    expect(half).toBeCloseTo(0.04 * a.fontSize, 9);
+    expect(Math.max(...border.points.map(([x]) => x)) + half).toBeLessThanOrEqual(right + 0.01);
+    expect(Math.max(...border.points.map(([, y]) => y)) + half).toBeLessThanOrEqual(top + 0.01);
+  });
+
+  it('stamp bounds include half the border stroke', () => {
+    const a = stamp(0);
+    const w = measureText('HRMS', 'helvetica', 20, 0, true);
+    const b = watermarkTool.bounds(a);
+    const halfW = w / 2 + 0.4 * 20 + 0.04 * 20;
+    const halfH = 12 + 0.4 * 20 + 0.04 * 20;
+    expect(b.x).toBeCloseTo(300 - halfW, 9);
+    expect(b.width).toBeCloseTo(2 * halfW, 9);
+    expect(b.y).toBeCloseTo(400 - halfH, 9);
+    expect(b.height).toBeCloseTo(2 * halfH, 9);
+  });
+
+  it('diagonal auto fontSize keeps short text within the page height', () => {
+    const a = createWatermark({ ...diagonalLook, text: 'X' }, 1, portrait, ids);
+    expect(1 * 1.2 * a.fontSize).toBeLessThanOrEqual(0.5 * 595 + 0.01);
+    const two = createWatermark({ ...diagonalLook, text: 'X\nY' }, 1, portrait, ids);
+    expect(2 * 1.2 * two.fontSize).toBeLessThanOrEqual(0.5 * 595 + 0.01);
   });
 
   it('empty text gives finite geometry', () => {
@@ -74,6 +102,7 @@ describe('watermark geometry', () => {
     expect(Number.isFinite(a.fontSize)).toBe(true);
     expect(a.fontSize).toBeGreaterThanOrEqual(1);
     expect(a.fontSize).toBeLessThanOrEqual(500);
+    expect(a.fontSize).toBeCloseTo((0.5 * 595) / 1.2, 9);
     const b = watermarkTool.bounds(a);
     expect([b.x, b.y, b.width, b.height].every(Number.isFinite)).toBe(true);
   });

@@ -60,6 +60,8 @@ const LINE_HEIGHT = 1.2;
 const STAMP_INSET_PT = 36;
 /** A diagonal's text spans this share of the page diagonal. */
 const DIAGONAL_FILL = 0.8;
+/** A diagonal's text block is at most this share of the page's short side tall. */
+const DIAGONAL_HEIGHT_SHARE = 0.5;
 const MIN_FONT_SIZE = 1;
 const MAX_FONT_SIZE = 500;
 const STAMP_PAD = 0.4;
@@ -91,6 +93,8 @@ function layout(a: WatermarkAnnotation) {
   const pad = (a.style === 'stamp' ? STAMP_PAD : DIAGONAL_PAD) * a.fontSize;
   const halfW = W / 2 + pad;
   const halfH = H / 2 + pad;
+  /** Half the stamp border's stroke, which sits outside the padded box. */
+  const strokeHalf = a.style === 'stamp' ? (STAMP_BORDER * a.fontSize) / 2 : 0;
   const rad = toRad(a.rotation);
   const cos = Math.cos(rad);
   const sin = Math.sin(rad);
@@ -105,6 +109,7 @@ function layout(a: WatermarkAnnotation) {
     H,
     halfW,
     halfH,
+    strokeHalf,
     rad,
     cos,
     sin,
@@ -113,6 +118,13 @@ function layout(a: WatermarkAnnotation) {
     toWorld,
     /** Rotated box corners, counter-clockwise from bottom-left. */
     corners: [toWorld(-halfW, -halfH), toWorld(halfW, -halfH), toWorld(halfW, halfH), toWorld(-halfW, halfH)],
+    /** Rotated corners of the padded box grown by `strokeHalf`: everything that is drawn. */
+    outerCorners: [
+      toWorld(-halfW - strokeHalf, -halfH - strokeHalf),
+      toWorld(halfW + strokeHalf, -halfH - strokeHalf),
+      toWorld(halfW + strokeHalf, halfH + strokeHalf),
+      toWorld(-halfW - strokeHalf, halfH + strokeHalf),
+    ],
   };
 }
 
@@ -127,10 +139,12 @@ function place(
 ): WatermarkAnnotation {
   if (look.style === 'diagonal') {
     const rotation = look.rotation ?? (Math.atan2(bounds.height, bounds.width) * 180) / Math.PI;
-    const w1 = blockWidth(splitLines(look.text), 1);
-    const fontSize =
-      look.fontSize ??
-      clampFontSize(w1 > 0 ? (DIAGONAL_FILL * Math.hypot(bounds.width, bounds.height)) / w1 : MAX_FONT_SIZE);
+    const lines = splitLines(look.text);
+    const w1 = blockWidth(lines, 1);
+    // Span 80% of the diagonal, but keep the block's height within half the short side.
+    const widthCap = w1 > 0 ? (DIAGONAL_FILL * Math.hypot(bounds.width, bounds.height)) / w1 : MAX_FONT_SIZE;
+    const heightCap = (DIAGONAL_HEIGHT_SHARE * Math.min(bounds.width, bounds.height)) / (lines.length * LINE_HEIGHT);
+    const fontSize = look.fontSize ?? clampFontSize(Math.min(MAX_FONT_SIZE, widthCap, heightCap));
     return {
       ...base,
       cx: bounds.x + bounds.width / 2,
@@ -142,10 +156,10 @@ function place(
   const rotation = look.rotation ?? STAMP_DEFAULTS.rotation;
   const fontSize = look.fontSize ?? STAMP_DEFAULTS.fontSize;
   if (keepCentre) return { ...base, ...keepCentre, fontSize, rotation };
-  // Measure at the origin, then shift so the rotated box's top-right sits at the inset.
-  const probe = layout({ ...base, cx: 0, cy: 0, fontSize, rotation });
-  const hx = Math.abs(probe.cos) * probe.halfW + Math.abs(probe.sin) * probe.halfH;
-  const hy = Math.abs(probe.sin) * probe.halfW + Math.abs(probe.cos) * probe.halfH;
+  // Measure at the origin, then shift so the drawn box's (border included) top-right sits at the inset.
+  const probe = watermarkTool.bounds({ ...base, cx: 0, cy: 0, fontSize, rotation });
+  const hx = probe.x + probe.width;
+  const hy = probe.y + probe.height;
   return {
     ...base,
     cx: bounds.x + bounds.width - STAMP_INSET_PT - hx,
@@ -255,9 +269,9 @@ export const watermarkTool: EditorTool<WatermarkAnnotation> = {
   },
 
   bounds(a) {
-    const { corners } = layout(a);
-    const xs = corners.map((c) => c.x);
-    const ys = corners.map((c) => c.y);
+    const { outerCorners } = layout(a);
+    const xs = outerCorners.map((c) => c.x);
+    const ys = outerCorners.map((c) => c.y);
     const x = Math.min(...xs);
     const y = Math.min(...ys);
     return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
