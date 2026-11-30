@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{EngineError, Result};
 use crate::resources::materialize_inheritable;
+use crate::used_resources::trim_page_resources;
 use crate::{load, ExportOutput};
 
 /// How hard the merged file is squeezed before it is written.
@@ -82,6 +83,8 @@ pub fn merge(request: &MergeRequest) -> Result<ExportOutput> {
                 )));
             }
             materialize_inheritable(&mut doc, source_pages[&page])?;
+            // Shared /Resources would otherwise carry other pages' images and fonts along.
+            trim_page_resources(&mut doc, source_pages[&page]);
         }
 
         let catalog = doc.catalog()?;

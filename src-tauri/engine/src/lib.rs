@@ -16,6 +16,7 @@ mod pdfobj;
 mod primitives;
 mod resources;
 mod text;
+mod used_resources;
 mod writer;
 
 use std::collections::BTreeMap;

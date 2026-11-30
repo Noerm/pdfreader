@@ -657,3 +657,92 @@ fn undecodable_images_warn_once() {
         assert_eq!(xobject(&doc, name).1.content, xobject(&src, name).1.content);
     }
 }
+
+// --- Removed pages' resources and form fields ----------------------------------------------
+
+/// A two-page source whose pages share one indirect `/Resources` listing `/Im1` and `/Im2`.
+/// Page 1 shows `page1` (which may draw `/Im1` directly or through a form), page 2 draws
+/// `/Im2`, whose samples spell `IMAGE_TWO_SECRET`. `extra` may add more XObjects.
+fn shared_resources_pdf(page1: &str, extra: impl FnOnce(&mut Document, &mut Dictionary, ObjectId)) -> Vec<u8> {
+    let mut doc = fixture_doc(2, "S");
+    let pages_id = doc.catalog().unwrap().get(b"Pages").unwrap().as_reference().unwrap();
+    let res_id = doc.get_dictionary(pages_id).unwrap().get(b"Resources").unwrap().as_reference().unwrap();
+    let im1 = doc.add_object(Stream::new(image_dict(4, 4, "DeviceGray", None), b"IMAGE_ONE_KEPT__".to_vec()));
+    let im2 = doc.add_object(Stream::new(image_dict(4, 4, "DeviceGray", None), b"IMAGE_TWO_SECRET".to_vec()));
+    let mut xobjects = Dictionary::new();
+    xobjects.set("Im1", Object::Reference(im1));
+    xobjects.set("Im2", Object::Reference(im2));
+    extra(&mut doc, &mut xobjects, res_id);
+    let xobjects_id = doc.add_object(xobjects);
+    doc.get_dictionary_mut(res_id).unwrap().set("XObject", Object::Reference(xobjects_id));
+    let pages = doc.get_pages();
+    let page2 = "q 10 0 0 10 0 0 cm /Im2 Do Q BT /F1 24 Tf 72 700 Td (S2) Tj ET";
+    for (n, content) in [(1, page1), (2, page2)] {
+        let content_id = doc.get_dictionary(pages[&n]).unwrap().get(b"Contents").unwrap().as_reference().unwrap();
+        doc.get_object_mut(content_id).unwrap().as_stream_mut().unwrap().set_content(content.as_bytes().to_vec());
+    }
+    save(&mut doc)
+}
+
+fn form(doc: &mut Document, content: &[u8], resources: Option<ObjectId>) -> ObjectId {
+    let mut dict = Dictionary::new();
+    dict.set("Type", Object::Name(b"XObject".to_vec()));
+    dict.set("Subtype", Object::Name(b"Form".to_vec()));
+    dict.set("BBox", Object::Array(vec![0.into(), 0.into(), 10.into(), 10.into()]));
+    if let Some(res) = resources {
+        dict.set("Resources", Object::Reference(res));
+    }
+    doc.add_object(Stream::new(dict, content.to_vec()))
+}
+
+#[test]
+fn removed_pages_images_in_shared_resources_are_not_in_output() {
+    let pdf = shared_resources_pdf("q 10 0 0 10 0 0 cm /Im1 Do Q BT /F1 24 Tf 72 700 Td (S1) Tj ET", |_, _, _| {});
+    let sources = [MergeSource { name: "s.pdf", bytes: &pdf }];
+    for compression in [Compression::Off, Compression::Lossless] {
+        let out = merge_with(&sources, &[page(0, 1)], compression);
+        let doc = Document::load_mem(&out.bytes).unwrap();
+        assert!(!contains_anywhere(&doc, "IMAGE_TWO_SECRET"), "{compression:?}: page 2's image leaked");
+        let (_, im1) = xobject(&doc, "Im1");
+        assert_eq!(im1.decompressed_content().unwrap_or_else(|_| im1.content.clone()), b"IMAGE_ONE_KEPT__");
+        page_font(&doc, doc.get_pages()[&1]);
+        assert!(page_text(&doc, 1).contains("(S1)"));
+    }
+}
+
+#[test]
+fn removed_pages_images_reached_through_forms_are_not_in_output() {
+    // Page 1 draws /Fm1 (own /Resources = the shared dict, as some producers write it),
+    // which draws /Fm2 (no /Resources: it uses its parent's), which draws /Im1.
+    let pdf = shared_resources_pdf("/Fm1 Do", |doc, xobjects, res_id| {
+        let fm2 = form(doc, b"/Im1 Do", None);
+        let fm1 = form(doc, b"/Fm2 Do BT /F1 24 Tf 72 700 Td (S1) Tj ET", Some(res_id));
+        xobjects.set("Fm1", Object::Reference(fm1));
+        xobjects.set("Fm2", Object::Reference(fm2));
+    });
+    let sources = [MergeSource { name: "s.pdf", bytes: &pdf }];
+    let out = merge_with(&sources, &[page(0, 1)], Compression::Off);
+    let doc = Document::load_mem(&out.bytes).unwrap();
+    assert!(!contains_anywhere(&doc, "IMAGE_TWO_SECRET"), "page 2's image leaked");
+    assert!(contains_anywhere(&doc, "IMAGE_ONE_KEPT__"), "page 1's image (through forms) must stay");
+    // The form's own resources still resolve /F1 and /Fm2.
+    let (_, fm1) = xobject(&doc, "Fm1");
+    let res = deref(&doc, fm1.dict.get(b"Resources").unwrap()).as_dict().unwrap();
+    assert!(deref(&doc, res.get(b"Font").unwrap()).as_dict().unwrap().has(b"F1"));
+    assert!(deref(&doc, res.get(b"XObject").unwrap()).as_dict().unwrap().has(b"Fm2"));
+}
+
+#[test]
+fn undecodable_content_keeps_resources() {
+    let pdf = shared_resources_pdf("q 10 0 0 10 0 0 cm /Im1 Do Q", |_, _, _| {});
+    let mut doc = Document::load_mem(&pdf).unwrap();
+    let content_id = doc.get_dictionary(doc.get_pages()[&1]).unwrap().get(b"Contents").unwrap().as_reference().unwrap();
+    let stream = doc.get_object_mut(content_id).unwrap().as_stream_mut().unwrap();
+    stream.dict.set("Filter", Object::Name(b"FlateDecode".to_vec()));
+    stream.set_content(b"not zlib".to_vec());
+    let pdf = save(&mut doc);
+    let sources = [MergeSource { name: "s.pdf", bytes: &pdf }];
+    let out = merge_with(&sources, &[page(0, 1)], Compression::Off);
+    let doc = Document::load_mem(&out.bytes).unwrap();
+    assert!(contains_anywhere(&doc, "IMAGE_TWO_SECRET"), "unreadable content: resources must be kept whole");
+}
