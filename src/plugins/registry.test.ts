@@ -30,11 +30,11 @@ const ink: InkAnnotation = {
 };
 
 describe('ToolRegistry', () => {
-  it('registers the 5 MVP tools with unique shortcuts', () => {
+  it('registers the built-in tools with unique shortcuts', () => {
     const ids = createDefaultRegistry()
       .list()
       .map((t) => t.meta.id);
-    expect(ids).toEqual(['highlight', 'ink', 'textBox', 'rectangle', 'imageStamp']);
+    expect(ids).toEqual(['highlight', 'ink', 'textBox', 'rectangle', 'imageStamp', 'watermark']);
     expect(createDefaultRegistry().byShortcut('H')?.meta.id).toBe('highlight');
   });
 

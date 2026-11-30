@@ -11,6 +11,9 @@ const FONT_SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 24];
 const FONT_SIZE_RANGE = [4, 72] as const;
 const SPACING_RANGE = [-2, 50] as const;
 
+/** Tools with their own launcher (e.g. the watermark dialog) stay out of the tool row. */
+const TOOL_ROW = defaultRegistry.list().filter((t) => t.meta.inToolbar !== false);
+
 /** Parses a number field; null while the user is mid-typing or out of range. */
 function parseField(value: string, [min, max]: readonly [number, number]): number | null {
   const n = Number(value);
@@ -103,7 +106,7 @@ export function Toolbar() {
             >
               Select
             </button>
-            {defaultRegistry.list().map(({ meta: tool }) => (
+            {TOOL_ROW.map(({ meta: tool }) => (
               <button
                 key={tool.id}
                 className={activeTool === tool.id ? 'active' : ''}

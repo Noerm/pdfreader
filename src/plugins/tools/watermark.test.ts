@@ -1,0 +1,218 @@
+import { describe, expect, it } from 'vitest';
+
+import { measureText } from '../../canvas/standardFonts';
+import { validatePrimitive, type PathPrimitive, type TextPrimitive } from '../primitives';
+import {
+  createWatermark,
+  DIAGONAL_DEFAULTS,
+  restyleWatermark,
+  STAMP_DEFAULTS,
+  watermarkTool,
+  type WatermarkAnnotation,
+  type WatermarkLook,
+} from './watermark';
+
+const portrait = { x: 0, y: 0, width: 595, height: 842 };
+const landscape = { x: 0, y: 0, width: 842, height: 595 };
+const ids = { id: 'w1', groupId: 'g1' };
+
+const diagonalLook: WatermarkLook = {
+  style: 'diagonal',
+  text: 'FOR BANK USE ONLY',
+  ...DIAGONAL_DEFAULTS,
+  rotation: null,
+  fontSize: null,
+};
+const stampLook: WatermarkLook = {
+  style: 'stamp',
+  text: 'HRMS',
+  ...STAMP_DEFAULTS,
+  rotation: null,
+  fontSize: null,
+};
+
+function stamp(rotation: number, text = 'HRMS'): WatermarkAnnotation {
+  return {
+    ...createWatermark({ ...stampLook, text, rotation, fontSize: 20 }, 1, portrait, ids),
+    cx: 300,
+    cy: 400,
+  };
+}
+
+describe('watermark geometry', () => {
+  it('diagonal defaults differ per page size', () => {
+    const p = createWatermark(diagonalLook, 1, portrait, ids);
+    const l = createWatermark(diagonalLook, 1, landscape, ids);
+    expect(Math.abs(p.rotation - 54.75)).toBeLessThanOrEqual(0.01);
+    expect(Math.abs(l.rotation - 35.25)).toBeLessThanOrEqual(0.01);
+    // fontSize depends only on the diagonal's length, which portrait and landscape share;
+    // a page with a different diagonal gets a different size.
+    expect(p.fontSize).toBeCloseTo(l.fontSize, 9);
+    const letter = createWatermark(diagonalLook, 1, { x: 0, y: 0, width: 612, height: 792 }, ids);
+    expect(letter.fontSize).not.toBeCloseTo(p.fontSize, 3);
+    expect(p.fontSize).toBeLessThanOrEqual(500);
+    expect(l.fontSize).toBeLessThanOrEqual(500);
+  });
+
+  it('centres on offset crop box', () => {
+    const a = createWatermark(diagonalLook, 1, { x: 100, y: 50, width: 400, height: 600 }, ids);
+    expect(a.cx).toBe(300);
+    expect(a.cy).toBe(350);
+  });
+
+  it('stamp sits inside top-right inset', () => {
+    const bounds = { x: 20, y: 30, width: 595, height: 842 };
+    const b = watermarkTool.bounds(createWatermark(stampLook, 1, bounds, ids));
+    expect(b.x + b.width).toBeLessThanOrEqual(bounds.x + bounds.width - 36 + 0.01);
+    expect(b.y + b.height).toBeLessThanOrEqual(bounds.y + bounds.height - 36 + 0.01);
+    expect(b.x).toBeGreaterThan(bounds.x);
+    expect(b.y).toBeGreaterThan(bounds.y);
+  });
+
+  it('empty text gives finite geometry', () => {
+    const a = createWatermark({ ...diagonalLook, text: '' }, 1, portrait, ids);
+    expect(Number.isFinite(a.fontSize)).toBe(true);
+    expect(a.fontSize).toBeGreaterThanOrEqual(1);
+    expect(a.fontSize).toBeLessThanOrEqual(500);
+    const b = watermarkTool.bounds(a);
+    expect([b.x, b.y, b.width, b.height].every(Number.isFinite)).toBe(true);
+  });
+});
+
+describe('createWatermark / restyleWatermark', () => {
+  it('applies stamp defaults and keeps explicit values', () => {
+    const a = createWatermark(stampLook, 3, portrait, ids);
+    expect(a).toMatchObject({
+      id: 'w1',
+      groupId: 'g1',
+      page: 3,
+      tool: 'watermark',
+      fontSize: 28,
+      rotation: -8,
+    });
+    const b = createWatermark({ ...diagonalLook, rotation: 10, fontSize: 60 }, 1, portrait, ids);
+    expect(b.rotation).toBe(10);
+    expect(b.fontSize).toBe(60);
+  });
+
+  it('restyle keeps identity and a dragged stamp position', () => {
+    const a = {
+      ...createWatermark(stampLook, 2, portrait, ids),
+      cx: 123,
+      cy: 456,
+      createdAt: 42,
+    };
+    const r = restyleWatermark(a, { ...stampLook, text: 'PAID', opacity: 0.5 }, portrait);
+    expect(r).toMatchObject({
+      id: 'w1',
+      groupId: 'g1',
+      page: 2,
+      createdAt: 42,
+      cx: 123,
+      cy: 456,
+      text: 'PAID',
+    });
+    expect(r.opacity).toBe(0.5);
+  });
+
+  it('restyle recomputes a diagonal for the page', () => {
+    const a = {
+      ...createWatermark(diagonalLook, 1, portrait, ids),
+      cx: 1,
+      cy: 1,
+    };
+    const r = restyleWatermark(a, diagonalLook, landscape);
+    expect(r.cx).toBe(421);
+    expect(r.cy).toBe(297.5);
+    expect(Math.abs(r.rotation - 35.25)).toBeLessThanOrEqual(0.01);
+  });
+});
+
+describe('watermarkTool', () => {
+  it('compile emits rotated text and a stamp border', () => {
+    const a = stamp(0);
+    const prims = watermarkTool.compileToPrimitives(a);
+    expect(prims.map((p) => p.kind)).toEqual(['text', 'path']);
+    const w = measureText('HRMS', 'helvetica', 20, 0, true);
+    const text = prims[0] as TextPrimitive;
+    expect(text.x).toBeCloseTo(300 - w / 2, 6);
+    expect(text.y).toBeCloseTo(400 + 12, 6);
+    expect(text).toMatchObject({
+      rotation: 0,
+      opacity: 0.85,
+      bold: true,
+      fontFamily: 'helvetica',
+      lineHeight: 1.2,
+    });
+    expect(text.width).toBeCloseTo(w + 1, 6);
+    const path = prims[1] as PathPrimitive;
+    expect(path.closed).toBe(true);
+    expect(path.points).toHaveLength(4);
+    expect(path.strokeRgba).toEqual([0.8, 0.1, 0.1, 0.85]);
+    expect(path.strokeWidth).toBeCloseTo(1.6, 6);
+    for (const p of prims) expect(validatePrimitive(p, 1)).toBeNull();
+  });
+
+  it('rotation moves the anchor', () => {
+    const w = measureText('HRMS', 'helvetica', 20, 0, true);
+    const text = watermarkTool.compileToPrimitives(stamp(90))[0] as TextPrimitive;
+    expect(text.x).toBeCloseTo(300 - 12, 6);
+    expect(text.y).toBeCloseTo(400 - w / 2, 6);
+    expect(text.rotation).toBe(90);
+  });
+
+  it('diagonal compiles to text only', () => {
+    const prims = watermarkTool.compileToPrimitives(createWatermark(diagonalLook, 1, portrait, ids));
+    expect(prims.map((p) => p.kind)).toEqual(['text']);
+    for (const p of prims) expect(validatePrimitive(p, 1)).toBeNull();
+  });
+
+  it('hitTest follows rotation', () => {
+    const a = createWatermark({ ...diagonalLook, rotation: 45, fontSize: 40 }, 1, portrait, ids);
+    const W = measureText(a.text, 'helvetica', 40, 0, true);
+    const H = 1.2 * 40;
+    const c = Math.SQRT1_2;
+    // Along the rotated text axis, 40% of the way to the end.
+    expect(watermarkTool.hitTest(a, { x: a.cx + 0.4 * W * c, y: a.cy + 0.4 * W * c }, 0)).toBe(true);
+    // Corner of the unrotated box: inside the axis-aligned text block, far off the rotated one.
+    expect(watermarkTool.hitTest(a, { x: a.cx + W / 2, y: a.cy + H / 2 }, 0)).toBe(false);
+  });
+
+  it('translate shifts the centre', () => {
+    const a = stamp(0);
+    expect(watermarkTool.translate!(a, 5, -7)).toMatchObject({
+      cx: 305,
+      cy: 393,
+    });
+  });
+
+  it('serialize/deserialize round-trips', () => {
+    const a = createWatermark(diagonalLook, 1, portrait, ids);
+    const json = JSON.parse(JSON.stringify(watermarkTool.serialize(a)));
+    expect(watermarkTool.deserialize(json)).toEqual(a);
+    expect(() => watermarkTool.deserialize({ ...json, opacity: 2 })).toThrow();
+    expect(() => watermarkTool.deserialize({ ...json, style: 'tiled' })).toThrow();
+    expect(() => watermarkTool.deserialize({ ...json, groupId: 3 })).toThrow();
+    expect(() => watermarkTool.deserialize({ ...json, schemaVersion: 99 })).toThrow();
+  });
+
+  it('multi-line text gives one text primitive per line', () => {
+    const a = stamp(0, 'FOR BANK\nUSE ONLY\nHRMS');
+    const prims = watermarkTool.compileToPrimitives(a);
+    expect(prims.map((p) => p.kind)).toEqual(['text', 'text', 'text', 'path']);
+    const texts = prims.filter((p): p is TextPrimitive => p.kind === 'text');
+    expect(texts.map((t) => t.text)).toEqual(['FOR BANK', 'USE ONLY', 'HRMS']);
+    // H = 3 * 24 = 72; lines step down by 24 from the top.
+    expect(texts.map((t) => t.y)).toEqual([436, 412, 388].map((y) => expect.closeTo(y, 6)));
+    for (const p of prims) expect(validatePrimitive(p, 1)).toBeNull();
+  });
+
+  it('is launched from its own UI', () => {
+    expect(watermarkTool.meta).toMatchObject({
+      id: 'watermark',
+      icon: 'stamp',
+      inToolbar: false,
+    });
+    expect(watermarkTool.meta.shortcut).toBeUndefined();
+  });
+});

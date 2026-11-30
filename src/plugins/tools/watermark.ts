@@ -1,0 +1,329 @@
+import type { PdfPoint, PdfRect } from '../../canvas/coords';
+import { charWidth, FONT_ASCENT, FONT_CSS, measureText } from '../../canvas/standardFonts';
+import type { DrawPrimitive, Rgb } from '../primitives';
+import type { AnnotationBase, EditorTool } from '../types';
+import { baseOf, cssColor, expectNumber, expectRgb, expectSchema, expectString } from './shared';
+
+export type WatermarkStyle = 'diagonal' | 'stamp';
+
+/**
+ * One page's watermark or rubber stamp. Copies made together by the dialog share `groupId`.
+ * `(cx, cy)` is the centre of the text block; `rotation` is degrees counter-clockwise about it.
+ */
+export interface WatermarkAnnotation extends AnnotationBase {
+  tool: 'watermark';
+  groupId: string;
+  style: WatermarkStyle;
+  text: string;
+  cx: number;
+  cy: number;
+  fontSize: number;
+  rotation: number;
+  color: Rgb;
+  /** 0..1 */
+  opacity: number;
+}
+
+/** What the dialog picks; applied to every chosen page. */
+export interface WatermarkLook {
+  style: WatermarkStyle;
+  text: string;
+  color: Rgb;
+  opacity: number;
+  /** null = auto (diagonal: corner-to-corner; stamp: -8). */
+  rotation: number | null;
+  /** null = auto (diagonal: fit 80% of diagonal; stamp: 28). */
+  fontSize: number | null;
+}
+
+export const STAMP_DEFAULTS: {
+  color: Rgb;
+  opacity: number;
+  rotation: number;
+  fontSize: number;
+} = {
+  color: [0.8, 0.1, 0.1],
+  opacity: 0.85,
+  rotation: -8,
+  fontSize: 28,
+};
+
+export const DIAGONAL_DEFAULTS: { color: Rgb; opacity: number } = {
+  color: [0.5, 0.5, 0.5],
+  opacity: 0.2,
+};
+
+const SCHEMA = 1;
+const FONT = 'helvetica';
+const LINE_HEIGHT = 1.2;
+/** Stamp distance from the page edges. */
+const STAMP_INSET_PT = 36;
+/** A diagonal's text spans this share of the page diagonal. */
+const DIAGONAL_FILL = 0.8;
+const MIN_FONT_SIZE = 1;
+const MAX_FONT_SIZE = 500;
+const STAMP_PAD = 0.4;
+const DIAGONAL_PAD = 0.1;
+const STAMP_BORDER = 0.08;
+
+const toRad = (deg: number) => (deg * Math.PI) / 180;
+
+function splitLines(text: string): string[] {
+  return text.split('\n').map((line) => line.replace(/\r+$/, ''));
+}
+
+/** Widest line at `fontSize`. */
+function blockWidth(lines: readonly string[], fontSize: number): number {
+  return Math.max(0, ...lines.map((line) => measureText(line, FONT, fontSize, 0, true)));
+}
+
+/**
+ * The single source of truth for where everything sits; render, hitTest, bounds and compile
+ * all read from it so the screen can't drift from the export. Local frame: centred on
+ * (cx, cy), y up, rotated by `rotation`.
+ */
+function layout(a: WatermarkAnnotation) {
+  const lines = splitLines(a.text);
+  const step = LINE_HEIGHT * a.fontSize;
+  const widths = lines.map((line) => measureText(line, FONT, a.fontSize, 0, true));
+  const W = Math.max(0, ...widths);
+  const H = lines.length * step;
+  const pad = (a.style === 'stamp' ? STAMP_PAD : DIAGONAL_PAD) * a.fontSize;
+  const halfW = W / 2 + pad;
+  const halfH = H / 2 + pad;
+  const rad = toRad(a.rotation);
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const toWorld = (lx: number, ly: number): PdfPoint => ({
+    x: a.cx + cos * lx - sin * ly,
+    y: a.cy + sin * lx + cos * ly,
+  });
+  return {
+    lines,
+    widths,
+    step,
+    H,
+    halfW,
+    halfH,
+    rad,
+    cos,
+    sin,
+    /** Local top-left of line i. */
+    lineTopLeft: (i: number) => ({ x: -widths[i]! / 2, y: H / 2 - i * step }),
+    toWorld,
+    /** Rotated box corners, counter-clockwise from bottom-left. */
+    corners: [toWorld(-halfW, -halfH), toWorld(halfW, -halfH), toWorld(halfW, halfH), toWorld(-halfW, halfH)],
+  };
+}
+
+const clampFontSize = (s: number) => Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, s));
+
+/** Fills in auto values and the position for one page. `keepCentre` keeps a stamp where it is. */
+function place(
+  base: Omit<WatermarkAnnotation, 'cx' | 'cy' | 'fontSize' | 'rotation'>,
+  look: WatermarkLook,
+  bounds: PdfRect,
+  keepCentre: { cx: number; cy: number } | null,
+): WatermarkAnnotation {
+  if (look.style === 'diagonal') {
+    const rotation = look.rotation ?? (Math.atan2(bounds.height, bounds.width) * 180) / Math.PI;
+    const w1 = blockWidth(splitLines(look.text), 1);
+    const fontSize =
+      look.fontSize ??
+      clampFontSize(w1 > 0 ? (DIAGONAL_FILL * Math.hypot(bounds.width, bounds.height)) / w1 : MAX_FONT_SIZE);
+    return {
+      ...base,
+      cx: bounds.x + bounds.width / 2,
+      cy: bounds.y + bounds.height / 2,
+      fontSize,
+      rotation,
+    };
+  }
+  const rotation = look.rotation ?? STAMP_DEFAULTS.rotation;
+  const fontSize = look.fontSize ?? STAMP_DEFAULTS.fontSize;
+  if (keepCentre) return { ...base, ...keepCentre, fontSize, rotation };
+  // Measure at the origin, then shift so the rotated box's top-right sits at the inset.
+  const probe = layout({ ...base, cx: 0, cy: 0, fontSize, rotation });
+  const hx = Math.abs(probe.cos) * probe.halfW + Math.abs(probe.sin) * probe.halfH;
+  const hy = Math.abs(probe.sin) * probe.halfW + Math.abs(probe.cos) * probe.halfH;
+  return {
+    ...base,
+    cx: bounds.x + bounds.width - STAMP_INSET_PT - hx,
+    cy: bounds.y + bounds.height - STAMP_INSET_PT - hy,
+    fontSize,
+    rotation,
+  };
+}
+
+function lookFields(look: WatermarkLook) {
+  return {
+    style: look.style,
+    text: look.text,
+    color: look.color,
+    opacity: look.opacity,
+  };
+}
+
+/** Builds the annotation for one page from the dialog's look; resolves auto values for that page. */
+export function createWatermark(
+  look: WatermarkLook,
+  page: number,
+  bounds: PdfRect,
+  ids: { id: string; groupId: string },
+): WatermarkAnnotation {
+  const base = {
+    id: ids.id,
+    tool: 'watermark' as const,
+    page,
+    schemaVersion: SCHEMA,
+    createdAt: Date.now(),
+    groupId: ids.groupId,
+    ...lookFields(look),
+  };
+  return place(base, look, bounds, null);
+}
+
+/** Same, keeping an existing copy's position (stamps) and id. */
+export function restyleWatermark(a: WatermarkAnnotation, look: WatermarkLook, bounds: PdfRect): WatermarkAnnotation {
+  const base = {
+    id: a.id,
+    tool: 'watermark' as const,
+    page: a.page,
+    schemaVersion: SCHEMA,
+    createdAt: a.createdAt,
+    groupId: a.groupId,
+    ...lookFields(look),
+  };
+  return place(base, look, bounds, look.style === 'stamp' && a.style === 'stamp' ? { cx: a.cx, cy: a.cy } : null);
+}
+
+export const watermarkTool: EditorTool<WatermarkAnnotation> = {
+  meta: {
+    id: 'watermark',
+    label: 'Watermark / Stamp',
+    icon: 'stamp',
+    inToolbar: false,
+    description: 'Diagonal watermark or bordered stamp text, flattened into the page on export.',
+  },
+
+  // Created by the watermark dialog, not by pointer input.
+  activate() {
+    return {};
+  },
+
+  render(g, a) {
+    const L = layout(a);
+    const ascent = (FONT_ASCENT[FONT] * a.fontSize) / 1000;
+    g.save();
+    g.translate(a.cx, a.cy);
+    g.rotate(L.rad);
+    g.globalAlpha = a.opacity;
+    g.fillStyle = cssColor(a.color);
+    g.font = `bold ${a.fontSize}px ${FONT_CSS[FONT]}`;
+    g.textBaseline = 'alphabetic';
+    L.lines.forEach((line, i) => {
+      const tl = L.lineTopLeft(i);
+      g.save();
+      // y-up space: flip locally so glyphs are upright; the engine puts the baseline at ascent below the top.
+      g.translate(tl.x, tl.y - ascent);
+      g.scale(1, -1);
+      // Glyph by glyph with the PDF metrics, so spacing matches the export exactly.
+      let x = 0;
+      for (const ch of line) {
+        g.fillText(ch, x, 0);
+        x += charWidth(ch, FONT, a.fontSize, true);
+      }
+      g.restore();
+    });
+    if (a.style === 'stamp') {
+      g.strokeStyle = cssColor(a.color);
+      g.lineWidth = STAMP_BORDER * a.fontSize;
+      g.lineJoin = 'miter';
+      g.strokeRect(-L.halfW, -L.halfH, 2 * L.halfW, 2 * L.halfH);
+    }
+    g.restore();
+  },
+
+  hitTest(a, p, tol) {
+    const L = layout(a);
+    const dx = p.x - a.cx;
+    const dy = p.y - a.cy;
+    // Inverse rotation into the local frame.
+    const lx = L.cos * dx + L.sin * dy;
+    const ly = -L.sin * dx + L.cos * dy;
+    return Math.abs(lx) <= L.halfW + tol && Math.abs(ly) <= L.halfH + tol;
+  },
+
+  bounds(a) {
+    const { corners } = layout(a);
+    const xs = corners.map((c) => c.x);
+    const ys = corners.map((c) => c.y);
+    const x = Math.min(...xs);
+    const y = Math.min(...ys);
+    return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
+  },
+
+  translate(a, dx, dy) {
+    return { ...a, cx: a.cx + dx, cy: a.cy + dy };
+  },
+
+  serialize(a) {
+    return { ...a, color: [...a.color] };
+  },
+
+  deserialize(json) {
+    expectSchema(json, SCHEMA);
+    const style = json.style;
+    if (style !== 'diagonal' && style !== 'stamp') throw new Error('"style" must be diagonal or stamp');
+    const opacity = expectNumber(json, 'opacity');
+    if (opacity < 0 || opacity > 1) throw new Error('"opacity" must be within 0..1');
+    return {
+      ...baseOf(json),
+      tool: 'watermark',
+      groupId: expectString(json, 'groupId'),
+      style,
+      text: expectString(json, 'text'),
+      cx: expectNumber(json, 'cx'),
+      cy: expectNumber(json, 'cy'),
+      fontSize: expectNumber(json, 'fontSize'),
+      rotation: expectNumber(json, 'rotation'),
+      color: expectRgb(json, 'color'),
+      opacity,
+    };
+  },
+
+  compileToPrimitives(a) {
+    const L = layout(a);
+    const out: DrawPrimitive[] = L.lines.map((line, i) => {
+      const tl = L.lineTopLeft(i);
+      const anchor = L.toWorld(tl.x, tl.y);
+      return {
+        kind: 'text',
+        page: a.page,
+        x: anchor.x,
+        y: anchor.y,
+        // +1 so the engine's greedy wrapper never breaks the line.
+        width: L.widths[i]! + 1,
+        text: line,
+        fontFamily: FONT,
+        fontSize: a.fontSize,
+        colorRgb: a.color,
+        lineHeight: LINE_HEIGHT,
+        bold: true,
+        rotation: a.rotation,
+        opacity: a.opacity,
+      };
+    });
+    if (a.style === 'stamp') {
+      out.push({
+        kind: 'path',
+        page: a.page,
+        points: L.corners.map((c) => [c.x, c.y] as const),
+        strokeRgba: [...a.color, a.opacity],
+        strokeWidth: STAMP_BORDER * a.fontSize,
+        closed: true,
+      });
+    }
+    return out;
+  },
+};

@@ -33,6 +33,8 @@ export interface ToolMeta {
   shortcut?: string;
   cursor?: string;
   description?: string;
+  /** false = launched from its own UI, not the tool row; default true. */
+  inToolbar?: boolean;
 }
 
 export interface ToolPointerEvent {
