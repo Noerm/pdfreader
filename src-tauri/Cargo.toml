@@ -26,3 +26,31 @@ sha2 = "0.10"
 [profile.release]
 codegen-units = 1
 lto = true
+
+# Merge compression (Normal/Strong) decodes, resizes and re-encodes images; unoptimised, that
+# crawls under `tauri dev` and in tests. Optimise just the image stack in debug builds.
+# (`image` contains its own JPEG encoder; zune-jpeg decodes.)
+[profile.dev.package.image]
+opt-level = 3
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+[profile.dev.package.zune-core]
+opt-level = 3
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.fdeflate]
+opt-level = 3
+[profile.dev.package.flate2]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+[profile.dev.package.adler2]
+opt-level = 3
+[profile.dev.package.simd-adler32]
+opt-level = 3
+[profile.dev.package.crc32fast]
+opt-level = 3
+[profile.dev.package.moxcms]
+opt-level = 3
+[profile.dev.package.pxfm]
+opt-level = 3
