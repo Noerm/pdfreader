@@ -13,6 +13,7 @@ import type {
   ExportResult,
   MergePayload,
   MergeResult,
+  PickMergeResult,
   SavePdfPayload,
 } from './types';
 
@@ -42,7 +43,7 @@ export const ipc = {
   exportDocument: (payload: SavePdfPayload) => call<ExportResult | null>('export_document', { payload }),
 
   /** Native multi-file picker; opens each pick. `[]` when cancelled. */
-  pickMergeFiles: () => call<DocumentMetadata[]>('pick_merge_files'),
+  pickMergeFiles: () => call<PickMergeResult>('pick_merge_files'),
 
   /** Native save dialog + merge of the listed pages. `null` when cancelled. */
   mergeDocuments: (payload: MergePayload) => call<MergeResult | null>('merge_documents', { payload }),

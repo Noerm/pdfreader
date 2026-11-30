@@ -206,7 +206,8 @@ export function Organizer() {
 
       {error && (
         <div className="banner banner-error" role="alert">
-          {error}
+          {/* One line per problem, e.g. each file that couldn't be opened. */}
+          <div className="org-error">{error}</div>
           <button
             onClick={() => {
               setSaveError(null);

@@ -10,39 +10,39 @@ use super::blocking;
 use super::document::{inspect_loaded, open_path};
 use crate::error::{AppError, AppResult};
 use crate::fs_util::write_atomic;
-use crate::models::{DocumentMetadata, ExportResult, MergePayload, MergeResult};
+use crate::models::{DocumentMetadata, ExportResult, MergePayload, MergeResult, PickFailure, PickMergeResult};
 use crate::state::AppState;
 
-/// Native multi-file picker. Files that fail to open are skipped; `[]` when cancelled.
+/// Native multi-file picker. Files that fail to open are skipped and reported in `failed`;
+/// both lists are empty when cancelled.
 #[tauri::command]
-pub async fn pick_merge_files(app: AppHandle, state: State<'_, AppState>) -> AppResult<Vec<DocumentMetadata>> {
+pub async fn pick_merge_files(app: AppHandle, state: State<'_, AppState>) -> AppResult<PickMergeResult> {
     let picked = app
         .dialog()
         .file()
         .add_filter("PDF documents", &["pdf"])
         .blocking_pick_files();
-    let Some(files) = picked else { return Ok(Vec::new()) };
-    if files.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut opened = Vec::new();
-    for file in files {
+    let mut result = PickMergeResult { opened: Vec::new(), failed: Vec::new() };
+    for file in picked.unwrap_or_default() {
         let path = match file.into_path() {
             Ok(p) => p,
             Err(err) => {
-                eprintln!("skipping picked file: {err}");
+                result.failed.push(PickFailure { name: "a selected file".into(), message: err.to_string() });
                 continue;
             }
         };
         match open_path(&state, path.clone()).await {
-            Ok(meta) => opened.push(meta),
-            Err(err) => eprintln!("failed to open {}: {err}", path.display()),
+            Ok(meta) => result.opened.push(meta),
+            Err(err) => result.failed.push(PickFailure { name: display_name(&path), message: err.to_string() }),
         }
     }
-    if opened.is_empty() {
-        return Err(AppError::InvalidInput("None of the selected files could be opened".into()));
-    }
-    Ok(opened)
+    Ok(result)
+}
+
+fn display_name(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string())
 }
 
 /// Maps each doc id to its index in a deduplicated list, in first-appearance order.

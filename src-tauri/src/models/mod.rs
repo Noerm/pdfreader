@@ -80,6 +80,22 @@ pub struct ExportResult {
     pub warnings: Vec<String>,
 }
 
+/// A picked file that could not be opened.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PickFailure {
+    pub name: String,
+    pub message: String,
+}
+
+/// `pick_merge_files`: the files opened, and those that failed. Both empty when cancelled.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PickMergeResult {
+    pub opened: Vec<DocumentMetadata>,
+    pub failed: Vec<PickFailure>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MergePageRef {

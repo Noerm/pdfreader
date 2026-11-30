@@ -50,6 +50,17 @@ export interface ExportResult {
   warnings: string[];
 }
 
+/** A picked file that could not be opened. */
+export interface PickFailure {
+  name: string;
+  message: string;
+}
+/** `pick_merge_files`: both lists are empty when the picker is cancelled. */
+export interface PickMergeResult {
+  opened: DocumentMetadata[];
+  failed: PickFailure[];
+}
+
 export type Compression = 'off' | 'lossless' | 'normal' | 'strong';
 export interface MergePageRef {
   docId: string;

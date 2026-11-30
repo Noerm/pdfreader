@@ -64,6 +64,9 @@ button.org-chip-remove {
 .org-saved {
   align-items: flex-start;
 }
+.org-error {
+  white-space: pre-line;
+}
 .org-warnings {
   margin: 4px 0 0;
   padding-left: 18px;

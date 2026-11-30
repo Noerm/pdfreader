@@ -48,15 +48,29 @@ describe('organizer store', () => {
   });
 
   it('pickFiles adds picked files and records errors', async () => {
-    vi.mocked(ipc.pickMergeFiles).mockResolvedValueOnce([meta('d1', 1)]);
+    vi.mocked(ipc.pickMergeFiles).mockResolvedValueOnce({ opened: [meta('d1', 1)], failed: [] });
     await st().pickFiles();
     expect(ids()).toBe('d1:1');
+    expect(st().error).toBeNull();
     vi.mocked(ipc.pickMergeFiles).mockRejectedValueOnce(new Error('boom'));
     await st().pickFiles();
     expect(st().error).toContain('boom');
-    vi.mocked(ipc.pickMergeFiles).mockResolvedValueOnce([]);
+    vi.mocked(ipc.pickMergeFiles).mockResolvedValueOnce({ opened: [], failed: [] });
     await st().pickFiles();
     expect(st().error).toBeNull();
+  });
+
+  it('pickFiles reports each file that failed to open', async () => {
+    vi.mocked(ipc.pickMergeFiles).mockResolvedValueOnce({
+      opened: [meta('d1', 1)],
+      failed: [
+        { name: 'bad.pdf', message: 'not a PDF' },
+        { name: 'big.pdf', message: 'too large' },
+      ],
+    });
+    await st().pickFiles();
+    expect(ids()).toBe('d1:1');
+    expect(st().error).toBe("Couldn't open bad.pdf: not a PDF\nCouldn't open big.pdf: too large");
   });
 
   it('move, undo, redo', () => {
@@ -127,4 +141,5 @@ describe('organizer store', () => {
     expect(st().files).toEqual([]);
     expect(st().compression).toBe('lossless');
   });
+
 });

@@ -106,9 +106,11 @@ export const useOrganizer = create<OrganizerState>()((set, get) => {
 
     async pickFiles() {
       try {
-        const metas = await ipc.pickMergeFiles();
+        const { opened, failed } = await ipc.pickMergeFiles();
         set({ error: null });
-        get().addFiles(metas);
+        get().addFiles(opened);
+        const messages = failed.map((f) => `Couldn't open ${f.name}: ${f.message}`);
+        if (messages.length > 0) set({ error: [get().error, ...messages].filter(Boolean).join('\n') });
       } catch (e) {
         set({ error: e instanceof Error ? e.message : String(e) });
       }
