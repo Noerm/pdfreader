@@ -346,7 +346,16 @@ fn detach_from_dropped_fields(doc: &mut Document, kept: &HashSet<ObjectId>) {
         }
     }
     for id in ancestors {
-        if let Ok(Object::Array(kids)) = doc.get_dictionary_mut(id).and_then(|d| d.get_mut(b"Kids")) {
+        // `/Kids` may be a direct array or a reference to one.
+        let kids_id = match doc.get_dictionary(id).and_then(|d| d.get(b"Kids")) {
+            Ok(Object::Reference(kids_id)) => Some(*kids_id),
+            _ => None,
+        };
+        let kids = match kids_id {
+            Some(kids_id) => doc.get_object_mut(kids_id),
+            None => doc.get_dictionary_mut(id).and_then(|d| d.get_mut(b"Kids")),
+        };
+        if let Ok(Object::Array(kids)) = kids {
             kids.retain(|kid| kid.as_reference().is_ok_and(|kid| alive.contains(&kid)));
         }
     }

@@ -746,3 +746,49 @@ fn undecodable_content_keeps_resources() {
     let doc = Document::load_mem(&out.bytes).unwrap();
     assert!(contains_anywhere(&doc, "IMAGE_TWO_SECRET"), "unreadable content: resources must be kept whole");
 }
+
+#[test]
+fn removed_pages_fields_under_indirect_kids_are_not_in_output() {
+    let mut a = fixture_doc(2, "A");
+    let pages = a.get_pages();
+    let (p1, p2) = (pages[&1], pages[&2]);
+    let root = a.new_object_id();
+
+    // root field -(indirect /Kids)-> field -> widget, one branch per page.
+    let branch = |a: &mut Document, page, name: &str, value: &str| {
+        let field = a.new_object_id();
+        let mut w = Dictionary::new();
+        w.set("Type", Object::Name(b"Annot".to_vec()));
+        w.set("Subtype", Object::Name(b"Widget".to_vec()));
+        w.set("Rect", Object::Array(vec![0.into(), 0.into(), 100.into(), 20.into()]));
+        w.set("P", Object::Reference(page));
+        w.set("Parent", Object::Reference(field));
+        let w = a.add_object(w);
+        let mut f = Dictionary::new();
+        f.set("FT", Object::Name(b"Tx".to_vec()));
+        f.set("T", Object::string_literal(name));
+        f.set("V", Object::string_literal(value));
+        f.set("Parent", Object::Reference(root));
+        f.set("Kids", Object::Array(vec![Object::Reference(w)]));
+        a.objects.insert(field, Object::Dictionary(f));
+        a.get_dictionary_mut(page).unwrap().set("Annots", Object::Array(vec![Object::Reference(w)]));
+        field
+    };
+    let f1 = branch(&mut a, p1, "one", "VISIBLE_ONE");
+    let f2 = branch(&mut a, p2, "two", "SECRET");
+    let kids = a.add_object(Object::Array(vec![Object::Reference(f1), Object::Reference(f2)]));
+    let mut root_field = Dictionary::new();
+    root_field.set("T", Object::string_literal("form"));
+    root_field.set("Kids", Object::Reference(kids));
+    a.objects.insert(root, Object::Dictionary(root_field));
+    let mut acroform = Dictionary::new();
+    acroform.set("Fields", Object::Array(vec![Object::Reference(root)]));
+    a.catalog_mut().unwrap().set("AcroForm", Object::Dictionary(acroform));
+    let a = save(&mut a);
+
+    let sources = [MergeSource { name: "a.pdf", bytes: &a }];
+    let out = run(&sources, &[page(0, 1)]).unwrap();
+    let doc = Document::load_mem(&out.bytes).unwrap();
+    assert!(contains_anywhere(&doc, "VISIBLE_ONE"), "kept field survives");
+    assert!(!contains_anywhere(&doc, "SECRET"), "removed page's sibling field leaked");
+}
