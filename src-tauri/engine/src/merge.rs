@@ -123,6 +123,10 @@ pub fn merge(request: &MergeRequest) -> Result<ExportOutput> {
     pages.set("Count", Object::Integer(request.pages.len() as i64));
     out.objects.insert(pages_id, Object::Dictionary(pages));
 
+    let kept: HashSet<ObjectId> = page_ids.values().copied().collect();
+    cut_links_to_dropped_pages(&mut out, &kept)?;
+    remove_unselected_pages(&mut out, &kept);
+
     let mut catalog = Dictionary::new();
     catalog.set("Type", Object::Name(b"Catalog".to_vec()));
     catalog.set("Pages", Object::Reference(pages_id));
@@ -187,6 +191,93 @@ fn tree_nodes(doc: &Document) -> Result<HashSet<ObjectId>> {
         }
     }
     Ok(nodes)
+}
+
+/// Where one annotation of a kept page lives, and which of its keys must go.
+struct DeadLink {
+    page: ObjectId,
+    /// `/Annots` is an indirect array.
+    annots_id: Option<ObjectId>,
+    index: usize,
+    /// The annotation itself is indirect.
+    annot_id: Option<ObjectId>,
+    keys: Vec<&'static [u8]>,
+}
+
+/// Removes `/Dest` and `/A` (GoTo) from annotations on kept pages when they lead to a page
+/// that is not in the output, or to a named destination (whose name tree, in the source
+/// catalog, is not carried over). The annotation and its appearance stay.
+fn cut_links_to_dropped_pages(doc: &mut Document, kept: &HashSet<ObjectId>) -> Result<()> {
+    let mut dead = Vec::new();
+    for &page in kept {
+        let Ok(annots) = doc.get_dictionary(page)?.get(b"Annots") else { continue };
+        let annots_id = annots.as_reference().ok();
+        let Ok(items) = deref(doc, annots).as_array() else { continue };
+        for (index, item) in items.iter().enumerate() {
+            let annot_id = item.as_reference().ok();
+            let Ok(annot) = deref(doc, item).as_dict() else { continue };
+            let mut keys: Vec<&'static [u8]> = Vec::new();
+            if annot.get(b"Dest").is_ok_and(|d| is_dead_dest(doc, d, kept)) {
+                keys.push(b"Dest");
+            }
+            if let Ok(action) = annot.get(b"A").map(|a| deref(doc, a)).and_then(Object::as_dict) {
+                let goto = matches!(action.get(b"S"), Ok(Object::Name(n)) if n == b"GoTo");
+                if goto && action.get(b"D").is_ok_and(|d| is_dead_dest(doc, d, kept)) {
+                    keys.push(b"A");
+                }
+            }
+            if !keys.is_empty() {
+                dead.push(DeadLink { page, annots_id, index, annot_id, keys });
+            }
+        }
+    }
+
+    for link in dead {
+        let annot = match link.annot_id {
+            Some(id) => doc.get_dictionary_mut(id)?,
+            None => {
+                let annots = match link.annots_id {
+                    Some(id) => doc.get_object_mut(id)?,
+                    None => doc.get_dictionary_mut(link.page)?.get_mut(b"Annots")?,
+                };
+                annots.as_array_mut()?[link.index].as_dict_mut()?
+            }
+        };
+        for key in link.keys {
+            annot.remove(key);
+        }
+    }
+    Ok(())
+}
+
+fn is_dead_dest(doc: &Document, dest: &Object, kept: &HashSet<ObjectId>) -> bool {
+    match deref(doc, dest) {
+        Object::Array(items) => match items.first() {
+            Some(Object::Reference(page)) => !kept.contains(page),
+            _ => false,
+        },
+        Object::Name(_) | Object::String(..) => true,
+        _ => false,
+    }
+}
+
+fn deref<'a>(doc: &'a Document, obj: &'a Object) -> &'a Object {
+    match obj {
+        Object::Reference(id) => doc.get_object(*id).unwrap_or(obj),
+        other => other,
+    }
+}
+
+/// Safety net: deletes every page object that is not an output page, so nothing that still
+/// references one (an annotation `/P`, an action we don't inspect) can keep it, or its
+/// content, alive through pruning. Such references become null.
+fn remove_unselected_pages(doc: &mut Document, kept: &HashSet<ObjectId>) {
+    doc.objects.retain(|id, object| {
+        let is_page = object
+            .as_dict()
+            .is_ok_and(|d| matches!(d.get(b"Type"), Ok(Object::Name(n)) if n == b"Page"));
+        kept.contains(id) || !is_page
+    });
 }
 
 fn parse_version(version: &str) -> (u32, u32) {

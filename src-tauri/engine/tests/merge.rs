@@ -132,3 +132,64 @@ fn warns_about_dropped_forms() {
         vec!["Bookmarks and fillable form fields from form.pdf are not carried over.".to_string()]
     );
 }
+
+#[test]
+fn unselected_pages_are_not_in_output() {
+    let mut a = fixture_doc(3, "A");
+    let pages = a.get_pages();
+    let (p1, p3) = (pages[&1], pages[&3]);
+    let rect = Object::Array(vec![0.into(), 0.into(), 100.into(), 100.into()]);
+    let fit = |page| Object::Array(vec![Object::Reference(page), Object::Name(b"Fit".to_vec())]);
+
+    let mut dest_link = Dictionary::new();
+    dest_link.set("Type", Object::Name(b"Annot".to_vec()));
+    dest_link.set("Subtype", Object::Name(b"Link".to_vec()));
+    dest_link.set("Rect", rect.clone());
+    dest_link.set("Dest", fit(p3));
+    let dest_link = a.add_object(dest_link);
+
+    let mut goto = Dictionary::new();
+    goto.set("S", Object::Name(b"GoTo".to_vec()));
+    goto.set("D", fit(p3));
+    let mut action_link = Dictionary::new();
+    action_link.set("Subtype", Object::Name(b"Link".to_vec()));
+    action_link.set("Rect", rect);
+    action_link.set("A", Object::Dictionary(goto));
+
+    a.get_dictionary_mut(p1)
+        .unwrap()
+        .set("Annots", Object::Array(vec![Object::Reference(dest_link), Object::Dictionary(action_link)]));
+    let a = save(&mut a);
+
+    let sources = [MergeSource { name: "a.pdf", bytes: &a }];
+    let out = run(&sources, &[page(0, 1), page(0, 2)]).unwrap();
+    let doc = Document::load_mem(&out.bytes).unwrap();
+
+    let output_pages: Vec<ObjectId> = doc.get_pages().values().copied().collect();
+    assert_eq!(output_pages.len(), 2);
+    for (id, object) in &doc.objects {
+        let dict = match object {
+            Object::Dictionary(d) => d,
+            Object::Stream(s) => {
+                let content = s.decompressed_content().unwrap_or_else(|_| s.content.clone());
+                assert!(
+                    !String::from_utf8_lossy(&content).contains("(A3)"),
+                    "stream {id:?} still holds page 3's content"
+                );
+                &s.dict
+            }
+            _ => continue,
+        };
+        if matches!(dict.get(b"Type"), Ok(Object::Name(n)) if n == b"Page") {
+            assert!(output_pages.contains(id), "unselected page object {id:?} is in the output");
+        }
+    }
+
+    // The links stay (their appearance is untouched) but no longer point anywhere.
+    let annots = doc.get_dictionary(output_pages[0]).unwrap().get(b"Annots").unwrap().as_array().unwrap();
+    assert_eq!(annots.len(), 2);
+    for annot in annots {
+        let dict = deref(&doc, annot).as_dict().unwrap();
+        assert!(!dict.has(b"Dest") && !dict.has(b"A"), "{dict:?}");
+    }
+}
