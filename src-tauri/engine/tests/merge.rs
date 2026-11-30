@@ -344,3 +344,316 @@ fn lossless_is_not_larger_than_off() {
     let off_page = off_doc.get_dictionary(off_doc.get_pages()[&1]).unwrap();
     assert!(off_page.get(b"Thumb").is_ok());
 }
+
+// --- Normal / Strong: image recompression -------------------------------------------------
+
+const WARN_IMAGES: &str = "Some images could not be compressed and were kept as they are.";
+
+fn zlib(bytes: &[u8]) -> Vec<u8> {
+    use std::io::Write;
+    let mut enc = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    enc.write_all(bytes).unwrap();
+    enc.finish().unwrap()
+}
+
+fn image_dict(w: u32, h: u32, color_space: &str, filter: Option<&str>) -> Dictionary {
+    let mut d = Dictionary::new();
+    d.set("Type", Object::Name(b"XObject".to_vec()));
+    d.set("Subtype", Object::Name(b"Image".to_vec()));
+    d.set("Width", Object::Integer(w as i64));
+    d.set("Height", Object::Integer(h as i64));
+    d.set("ColorSpace", Object::Name(color_space.as_bytes().to_vec()));
+    d.set("BitsPerComponent", Object::Integer(8));
+    if let Some(f) = filter {
+        d.set("Filter", Object::Name(f.as_bytes().to_vec()));
+    }
+    d
+}
+
+/// Smooth, noise-free RGB gradient.
+fn gradient(w: u32, h: u32) -> Vec<u8> {
+    let mut px = Vec::with_capacity((w * h * 3) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            px.push((x * 255 / (w - 1)) as u8);
+            px.push((y * 255 / (h - 1)) as u8);
+            px.push(((x + y) * 255 / (w + h - 2)) as u8);
+        }
+    }
+    px
+}
+
+fn jpeg(img: &::image::DynamicImage, quality: u8) -> Vec<u8> {
+    let mut out = Vec::new();
+    ::image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality)
+        .encode(img.as_bytes(), img.width(), img.height(), img.color().into())
+        .unwrap();
+    out
+}
+
+/// A one-page Letter PDF whose page draws the image XObjects `build` returns; `build` may
+/// add further objects (such as masks) to the document.
+fn image_pdf(build: impl FnOnce(&mut Document) -> Vec<(&'static str, Stream)>) -> Vec<u8> {
+    let mut doc = fixture_doc(1, "I");
+    let mut xobjects = Dictionary::new();
+    let mut content = String::from("BT /F1 24 Tf 72 700 Td (I1) Tj ET\n");
+    for (name, stream) in build(&mut doc) {
+        xobjects.set(name, Object::Reference(doc.add_object(stream)));
+        content.push_str(&format!("q 100 0 0 100 0 0 cm /{name} Do Q\n"));
+    }
+    let pages_id = doc.catalog().unwrap().get(b"Pages").unwrap().as_reference().unwrap();
+    let res_id = doc.get_dictionary(pages_id).unwrap().get(b"Resources").unwrap().as_reference().unwrap();
+    doc.get_dictionary_mut(res_id).unwrap().set("XObject", Object::Dictionary(xobjects));
+    let page_id = doc.get_pages()[&1];
+    let content_id = doc.get_dictionary(page_id).unwrap().get(b"Contents").unwrap().as_reference().unwrap();
+    doc.get_object_mut(content_id).unwrap().as_stream_mut().unwrap().set_content(content.into_bytes());
+    save(&mut doc)
+}
+
+/// The brief's fixture: big Flate gradient, big q95 JPEG, big unfiltered gray, small RGB,
+/// CMYK, and an image with a soft mask. Built once: it is slow in debug builds.
+fn images_fixture() -> &'static [u8] {
+    static BYTES: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    BYTES.get_or_init(|| {
+        image_pdf(|doc| {
+            let grad = Stream::new(
+                image_dict(2400, 2400, "DeviceRGB", Some("FlateDecode")),
+                zlib(&gradient(2400, 2400)),
+            );
+
+            let photo = ::image::RgbImage::from_fn(2400, 2400, |x, y| {
+                let (fx, fy) = (x as f32 / 2400.0, y as f32 / 2400.0);
+                let r = ((fx * 9.0).sin() * 0.5 + 0.5) * 255.0;
+                let g = ((fy * 7.0).cos() * 0.5 + 0.5) * 255.0;
+                let b = (((fx + fy) * 5.0).sin() * 0.5 + 0.5) * 255.0;
+                ::image::Rgb([r as u8, g as u8, b as u8])
+            });
+            let photo = Stream::new(
+                image_dict(2400, 2400, "DeviceRGB", Some("DCTDecode")),
+                jpeg(&::image::DynamicImage::ImageRgb8(photo), 95),
+            );
+
+            let gray: Vec<u8> = (0..1800u32 * 1800).map(|i| ((i % 1800) * 255 / 1799) as u8).collect();
+            let gray = Stream::new(image_dict(1800, 1800, "DeviceGray", None), gray);
+
+            let small = Stream::new(image_dict(50, 50, "DeviceRGB", Some("FlateDecode")), zlib(&gradient(50, 50)));
+
+            let cmyk: Vec<u8> = (0..64u32 * 64 * 4).map(|i| (i % 251) as u8).collect();
+            let cmyk = Stream::new(image_dict(64, 64, "DeviceCMYK", Some("FlateDecode")), zlib(&cmyk));
+
+            let mask: Vec<u8> = (0..300u32 * 300).map(|i| (i % 300) as u8).collect();
+            let mask_id = doc.add_object(Stream::new(
+                image_dict(300, 300, "DeviceGray", Some("FlateDecode")),
+                zlib(&mask),
+            ));
+            let mut masked_dict = image_dict(300, 300, "DeviceRGB", Some("FlateDecode"));
+            masked_dict.set("SMask", Object::Reference(mask_id));
+            let masked = Stream::new(masked_dict, zlib(&gradient(300, 300)));
+
+            vec![
+                ("Grad", grad),
+                ("Photo", photo),
+                ("Gray", gray),
+                ("Small", small),
+                ("Cmyk", cmyk),
+                ("Masked", masked),
+            ]
+        })
+    })
+}
+
+/// The image XObject named `name` on page 1.
+fn xobject<'a>(doc: &'a Document, name: &str) -> (ObjectId, &'a Stream) {
+    let page = doc.get_dictionary(doc.get_pages()[&1]).unwrap();
+    let resources = match page.get(b"Resources") {
+        Ok(r) => deref(doc, r).as_dict().unwrap(),
+        Err(_) => {
+            let parent = page.get(b"Parent").unwrap().as_reference().unwrap();
+            deref(doc, doc.get_dictionary(parent).unwrap().get(b"Resources").unwrap()).as_dict().unwrap()
+        }
+    };
+    let xobjects = deref(doc, resources.get(b"XObject").unwrap()).as_dict().unwrap();
+    let id = xobjects.get(name.as_bytes()).unwrap().as_reference().unwrap();
+    (id, doc.get_object(id).unwrap().as_stream().unwrap())
+}
+
+fn int(stream: &Stream, key: &[u8]) -> i64 {
+    stream.dict.get(key).unwrap().as_i64().unwrap()
+}
+
+fn filter_name(stream: &Stream) -> Option<Vec<u8>> {
+    stream.dict.get(b"Filter").ok().map(|f| f.as_name().unwrap().to_vec())
+}
+
+fn merge_images(compression: Compression) -> ExportOutput {
+    let sources = [MergeSource { name: "img.pdf", bytes: images_fixture() }];
+    merge_with(&sources, &[page(0, 1)], compression)
+}
+
+/// Asserts the named image is now a JPEG no larger than `max_side` whose data matches its
+/// dictionary, and returns it decoded.
+fn assert_jpeg(doc: &Document, name: &str, max_side: i64) -> ::image::DynamicImage {
+    let (_, stream) = xobject(doc, name);
+    assert_eq!(filter_name(stream).as_deref(), Some(&b"DCTDecode"[..]), "{name} not DCT");
+    assert!(stream.dict.get(b"DecodeParms").is_err(), "{name} kept DecodeParms");
+    let (w, h) = (int(stream, b"Width"), int(stream, b"Height"));
+    assert!(w.max(h) <= max_side, "{name}: {w}x{h} > {max_side}");
+    let img = ::image::load_from_memory_with_format(&stream.content, ::image::ImageFormat::Jpeg).unwrap();
+    assert_eq!((img.width() as i64, img.height() as i64), (w, h));
+    img
+}
+
+#[test]
+fn normal_shrinks_large_images() {
+    let lossless = merge_images(Compression::Lossless);
+    let normal = merge_images(Compression::Normal);
+    assert!(normal.bytes.len() < lossless.bytes.len(), "{} !< {}", normal.bytes.len(), lossless.bytes.len());
+    assert!(normal.warnings.is_empty(), "{:?}", normal.warnings);
+
+    let doc = Document::load_mem(&normal.bytes).unwrap();
+    // ceil(150 × 792 / 72) = 1650
+    let grad = assert_jpeg(&doc, "Grad", 1650);
+    assert_eq!(grad.width(), 1650, "square image: the long side lands exactly on the target");
+    assert!(matches!(grad, ::image::DynamicImage::ImageRgb8(_)));
+    assert_jpeg(&doc, "Photo", 1650);
+    let gray = assert_jpeg(&doc, "Gray", 1650);
+    assert!(matches!(gray, ::image::DynamicImage::ImageLuma8(_)), "gray must stay gray: {:?}", gray.color());
+    assert_eq!(xobject(&doc, "Gray").1.dict.get(b"ColorSpace").unwrap().as_name().unwrap(), b"DeviceGray");
+}
+
+#[test]
+fn strong_is_smaller_than_normal() {
+    let normal = merge_images(Compression::Normal);
+    let strong = merge_images(Compression::Strong);
+    assert!(strong.bytes.len() < normal.bytes.len(), "{} !< {}", strong.bytes.len(), normal.bytes.len());
+    let doc = Document::load_mem(&strong.bytes).unwrap();
+    // ceil(100 × 792 / 72) = 1100
+    assert_jpeg(&doc, "Grad", 1100);
+    assert_jpeg(&doc, "Photo", 1100);
+    assert_jpeg(&doc, "Gray", 1100);
+}
+
+#[test]
+fn never_upscales_small_images() {
+    for level in [Compression::Normal, Compression::Strong] {
+        let doc = Document::load_mem(&merge_images(level).bytes).unwrap();
+        let (_, small) = xobject(&doc, "Small");
+        assert_eq!((int(small, b"Width"), int(small, b"Height")), (50, 50));
+    }
+}
+
+#[test]
+fn skips_unsupported_images() {
+    let src = Document::load_mem(images_fixture()).unwrap();
+    let (_, before) = xobject(&src, "Cmyk");
+    for level in [Compression::Normal, Compression::Strong] {
+        let doc = Document::load_mem(&merge_images(level).bytes).unwrap();
+        let (_, after) = xobject(&doc, "Cmyk");
+        assert_eq!(after.content, before.content);
+        assert_eq!(filter_name(after), filter_name(before));
+    }
+}
+
+#[test]
+fn keeps_smask() {
+    let src = Document::load_mem(images_fixture()).unwrap();
+    let (_, masked) = xobject(&src, "Masked");
+    let mask_before = src
+        .get_object(masked.dict.get(b"SMask").unwrap().as_reference().unwrap())
+        .unwrap()
+        .as_stream()
+        .unwrap();
+    for level in [Compression::Normal, Compression::Strong] {
+        let doc = Document::load_mem(&merge_images(level).bytes).unwrap();
+        let (_, masked) = xobject(&doc, "Masked");
+        let id = masked.dict.get(b"SMask").unwrap().as_reference().unwrap();
+        let mask = doc.get_object(id).unwrap().as_stream().unwrap();
+        // The mask itself is never recompressed.
+        assert_eq!(mask.content, mask_before.content);
+        assert_eq!(filter_name(mask), filter_name(mask_before));
+        assert_eq!(int(mask, b"Width"), 300);
+    }
+}
+
+/// PNG-predicted rows (None, Sub, Up, Average, Paeth in turn), as `/Predictor 15` stores them.
+fn png_predict(px: &[u8], row_len: usize, bpp: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    let zero = vec![0u8; row_len];
+    for (r, row) in px.chunks(row_len).enumerate() {
+        let prev = if r == 0 { &zero[..] } else { &px[(r - 1) * row_len..r * row_len] };
+        let kind = (r % 5) as u8;
+        out.push(kind);
+        for i in 0..row_len {
+            let a = if i >= bpp { row[i - bpp] as i16 } else { 0 };
+            let b = prev[i] as i16;
+            let c = if i >= bpp { prev[i - bpp] as i16 } else { 0 };
+            let pred = match kind {
+                0 => 0,
+                1 => a,
+                2 => b,
+                3 => (a + b) / 2,
+                _ => {
+                    let p = a + b - c;
+                    let (pa, pb, pc) = ((p - a).abs(), (p - b).abs(), (p - c).abs());
+                    if pa <= pb && pa <= pc {
+                        a
+                    } else if pb <= pc {
+                        b
+                    } else {
+                        c
+                    }
+                }
+            };
+            out.push((row[i] as i16 - pred) as u8);
+        }
+    }
+    out
+}
+
+#[test]
+fn png_predictor_images_decode_correctly() {
+    let (w, h) = (2000u32, 2000u32);
+    let px = gradient(w, h);
+    let pdf = image_pdf(|_| {
+        let mut dict = image_dict(w, h, "DeviceRGB", Some("FlateDecode"));
+        let mut parms = Dictionary::new();
+        parms.set("Predictor", Object::Integer(15));
+        parms.set("Colors", Object::Integer(3));
+        parms.set("Columns", Object::Integer(w as i64));
+        dict.set("DecodeParms", Object::Dictionary(parms));
+        vec![("Pred", Stream::new(dict, zlib(&png_predict(&px, (w * 3) as usize, 3))))]
+    });
+
+    let sources = [MergeSource { name: "pred.pdf", bytes: &pdf }];
+    let out = merge_with(&sources, &[page(0, 1)], Compression::Normal);
+    assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+    let doc = Document::load_mem(&out.bytes).unwrap();
+    let img = assert_jpeg(&doc, "Pred", 1650).to_rgb8();
+    // Interior samples must follow the source gradient.
+    for (sx, sy) in [(200u32, 300u32), (800, 1200), (1400, 400), (1500, 1500)] {
+        let (ox, oy) = (sx * w / img.width(), sy * h / img.height());
+        let expected = &px[((oy * w + ox) * 3) as usize..][..3];
+        let got = img.get_pixel(sx, sy).0;
+        for c in 0..3 {
+            assert!((got[c] as i16 - expected[c] as i16).abs() <= 12, "({sx},{sy}) {got:?} vs {expected:?}");
+        }
+    }
+}
+
+#[test]
+fn undecodable_images_warn_once() {
+    let pdf = image_pdf(|_| {
+        vec![
+            ("A", Stream::new(image_dict(2000, 2000, "DeviceRGB", Some("FlateDecode")), b"not zlib data".to_vec())),
+            ("B", Stream::new(image_dict(2000, 2000, "DeviceRGB", Some("DCTDecode")), b"not a jpeg".to_vec())),
+        ]
+    });
+    let src = Document::load_mem(&pdf).unwrap();
+    let sources = [MergeSource { name: "broken.pdf", bytes: &pdf }];
+    let out = merge_with(&sources, &[page(0, 1)], Compression::Strong);
+    assert_eq!(out.warnings, vec![WARN_IMAGES.to_string()]);
+    let doc = Document::load_mem(&out.bytes).unwrap();
+    for name in ["A", "B"] {
+        assert_eq!(xobject(&doc, name).1.content, xobject(&src, name).1.content);
+    }
+}

@@ -8,6 +8,7 @@ mod content;
 mod error;
 mod flatten;
 mod image;
+mod image_codec;
 mod inspect;
 mod merge;
 mod page_ops;

@@ -13,6 +13,8 @@ thiserror = "1"
 base64 = "0.22"
 flate2 = "1"
 png = "0.17"
+# Normal/Strong merge compression: decode and re-encode raster images.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 
 [dev-dependencies]
 serde_json = "1"

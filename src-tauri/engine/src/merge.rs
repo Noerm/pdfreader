@@ -373,12 +373,15 @@ fn parse_version(version: &str) -> (u32, u32) {
     (major, minor)
 }
 
-/// The single place compression levels plug in.
-// TODO(merge task 3): Normal/Strong run image recompression before `lossless`.
-fn apply_compression(doc: &mut Document, level: Compression, _warnings: &mut Vec<String>) -> Result<()> {
+/// The single place compression levels plug in. Normal and Strong re-encode images first,
+/// so the lossless pass then prunes nothing they still need and leaves their JPEGs alone.
+fn apply_compression(doc: &mut Document, level: Compression, warnings: &mut Vec<String>) -> Result<()> {
     match level {
-        Compression::Off => {}
-        Compression::Lossless | Compression::Normal | Compression::Strong => crate::compress::lossless(doc),
+        Compression::Off => return Ok(()),
+        Compression::Lossless => {}
+        Compression::Normal => crate::compress::recompress_images(doc, 75, 150.0, warnings),
+        Compression::Strong => crate::compress::recompress_images(doc, 50, 100.0, warnings),
     }
+    crate::compress::lossless(doc);
     Ok(())
 }
