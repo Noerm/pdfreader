@@ -99,6 +99,22 @@ describe('watermark geometry', () => {
     expect(2 * 1.2 * two.fontSize).toBeLessThanOrEqual(0.5 * 595 + 0.01);
   });
 
+  it('auto size with a manual angle keeps the rotated block on the page', () => {
+    for (const rotation of [0, 15, -30, 90]) {
+      const a = createWatermark({ ...diagonalLook, rotation }, 1, portrait, ids);
+      const b = watermarkTool.bounds(a);
+      expect(b.width).toBeLessThanOrEqual(0.9 * 595 + 0.01);
+      expect(b.height).toBeLessThanOrEqual(0.9 * 842 + 0.01);
+      // Largest size that fits: one of the two limits is reached.
+      expect(Math.max(b.width / (0.9 * 595), b.height / (0.9 * 842))).toBeCloseTo(1, 6);
+    }
+    // Displayed size on a /Rotate 90 page: the 842 pt side runs across the screen.
+    const r = createWatermark({ ...diagonalLook, rotation: 0 }, 1, { ...portrait, rotation: 90 }, ids);
+    const rb = watermarkTool.bounds(r);
+    expect(rb.height).toBeLessThanOrEqual(0.9 * 842 + 0.01);
+    expect(rb.height).toBeGreaterThan(0.9 * 595);
+  });
+
   it('empty text gives finite geometry', () => {
     const a = createWatermark({ ...diagonalLook, text: '' }, 1, portrait, ids);
     expect(Number.isFinite(a.fontSize)).toBe(true);

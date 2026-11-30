@@ -35,7 +35,7 @@ export interface WatermarkLook {
   opacity: number;
   /** null = auto (diagonal: corner-to-corner; stamp: -8). */
   rotation: number | null;
-  /** null = auto (diagonal: fit 80% of diagonal; stamp: 28). */
+  /** null = auto (diagonal: fit 80% of diagonal, or 90% of the page at a manual angle; stamp: 28). */
   fontSize: number | null;
 }
 
@@ -65,6 +65,8 @@ const STAMP_INSET_PT = 36;
 const DIAGONAL_FILL = 0.8;
 /** A diagonal's text block is at most this share of the page's short side tall. */
 const DIAGONAL_HEIGHT_SHARE = 0.5;
+/** With a manual angle, Auto size fits the rotated block into this share of the displayed page. */
+const PAGE_FIT = 0.9;
 const MIN_FONT_SIZE = 1;
 const MAX_FONT_SIZE = 500;
 const STAMP_PAD = 0.4;
@@ -186,10 +188,21 @@ function place(
     const shown = look.rotation ?? autoAngle;
     const lines = splitLines(look.text);
     const w1 = blockWidth(lines, 1);
-    // Span 80% of the diagonal, but keep the block's height within half the short side.
-    const widthCap = w1 > 0 ? (DIAGONAL_FILL * Math.hypot(dw, dh)) / w1 : MAX_FONT_SIZE;
-    const heightCap = (DIAGONAL_HEIGHT_SHARE * Math.min(dw, dh)) / (lines.length * LINE_HEIGHT);
-    const fontSize = look.fontSize ?? clampFontSize(Math.min(MAX_FONT_SIZE, widthCap, heightCap));
+    let auto: number;
+    if (look.rotation === null || Math.abs(shown - autoAngle) < 1e-9) {
+      // Span 80% of the diagonal, but keep the block's height within half the short side.
+      const widthCap = w1 > 0 ? (DIAGONAL_FILL * Math.hypot(dw, dh)) / w1 : MAX_FONT_SIZE;
+      const heightCap = (DIAGONAL_HEIGHT_SHARE * Math.min(dw, dh)) / (lines.length * LINE_HEIGHT);
+      auto = Math.min(widthCap, heightCap);
+    } else {
+      // Any other angle: the largest size whose rotated padded block fits 90% of the displayed page.
+      const bw = w1 + 2 * DIAGONAL_PAD;
+      const bh = lines.length * LINE_HEIGHT + 2 * DIAGONAL_PAD;
+      const c = Math.abs(Math.cos(toRad(shown)));
+      const sn = Math.abs(Math.sin(toRad(shown)));
+      auto = Math.min((PAGE_FIT * dw) / (c * bw + sn * bh), (PAGE_FIT * dh) / (sn * bw + c * bh));
+    }
+    const fontSize = look.fontSize ?? clampFontSize(Number.isFinite(auto) ? Math.min(MAX_FONT_SIZE, auto) : MAX_FONT_SIZE);
     return {
       ...base,
       ...(keepCentre ?? centre),
