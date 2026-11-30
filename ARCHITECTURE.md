@@ -53,7 +53,7 @@ Tauri v2 (Rust) + React/Vite (TypeScript). This document turns the decisions in
     several sources, in order, into a new document (`merge.rs`). Outlines (bookmarks), AcroForm fields, named
     destinations and `/OpenAction` are **dropped** and a warning is returned per source
     (`Bookmarks and fillable form fields from <file> are not carried over.`). Unselected pages, their annotations and
-    form data, and any references left dangling are removed, so deleted content is truly gone. Encrypted sources are
+    form data, and any references left dangling are removed, so pages removed in the organizer are not present in the merged file. Encrypted sources are
     refused, as in export. The app command refuses to overwrite any of the source files.
 11. **Compression levels** (`compress.rs`, `image_codec.rs`): Off, Lossless (default: strip `/Thumb` and `/PieceInfo`,
     prune unused objects, Flate-compress unfiltered streams), Normal (JPEG q75, 150 DPI) and Strong (q50, 100 DPI). A
@@ -152,7 +152,7 @@ files are opened from the OS event. A compromised webview therefore cannot read 
 | `save_draft` | `{ draft: DraftDocument }` | `void` | atomic write |
 | `load_draft` | `{ sha256 }` | `DraftDocument \| null` | sha256 validated as 64 hex chars (no path traversal) |
 | `delete_draft` | `{ sha256 }` | `void` | |
-| event `document-opened` | — | `DocumentMetadata` | emitted after a PDF is dropped on the window |
+| event `document-opened` | — | `DocumentMetadata` | emitted after a PDF is dropped on the window (while the organizer is open, the frontend adds it to the organizer instead of the viewer) |
 
 Wire format: camelCase fields, enums as lowercase strings, primitives tagged by `kind`, page ops by `op`,
 image bytes as base64 (`dataBase64`).

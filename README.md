@@ -8,7 +8,7 @@ A desktop PDF reader and editor built with [Tauri v2](https://tauri.app) (Rust) 
 - Fill in PDF form fields
 - Annotation tools: highlight, ink, text box, rectangle / cover, image stamp
 - **Watermark / Stamp**: custom text as a diagonal full-page watermark or a bordered rubber stamp, with color, opacity, rotation and size; apply to all pages, the current page or a custom range (e.g. `1-3, 7`)
-- **Merge / Organize**: combine pages from several PDFs into one file; reorder by dragging, rotate, delete or add pages, with optional compression (Lossless by default, or Normal / Strong image downsampling). Bookmarks and fillable form fields are not carried over (you are warned)
+- **Merge / Organize**: combine pages from several PDFs into one file; reorder by dragging, rotate, delete or add pages, with a compression level: Off, Lossless (default), Normal or Strong (smaller images). Bookmarks and fillable form fields are not carried over (you are warned)
 - Undo / redo
 - Export flattens everything into the PDF's page content
 
