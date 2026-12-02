@@ -55,14 +55,30 @@ Tauri v2 (Rust) + React/Vite (TypeScript). This document turns the decisions in
     (`Bookmarks and fillable form fields from <file> are not carried over.`). Unselected pages, their annotations and
     form data, and any references left dangling are removed, so pages removed in the organizer are not present in the merged file. Encrypted sources are
     refused, as in export. The app command refuses to overwrite any of the source files.
-11. **Compression levels** (`compress.rs`, `image_codec.rs`): Off, Lossless (default: strip `/Thumb` and `/PieceInfo`,
-    prune unused objects, Flate-compress unfiltered streams), Normal (JPEG q75, 150 DPI) and Strong (q50, 100 DPI). A
-    re-encoded image is kept **only if it is smaller**, is never upscaled, and ineligible images (CMYK, ICC/Indexed,
-    JBIG2, masked, over 64 MP, ...) are left untouched by the lossy pass. This added the `image` crate to the engine
+11. **Compression levels** (`compress.rs`, `image_codec.rs`, `fonts.rs`, `truetype.rs`): Off, Lossless (default: empty
+    unused glyphs in embedded fonts, strip `/Thumb` and `/PieceInfo`, prune unused objects, Flate-compress unfiltered
+    streams), Normal (JPEG q75, 150 DPI) and Strong (q50, 100 DPI). A re-encoded image is kept **only if it is
+    smaller**, is never upscaled, and ineligible images (ICC/Indexed, JBIG2, masked, over 64 MP, CMYK other than
+    JPEG, ...) are left untouched by the lossy pass. CMYK JPEGs are re-encoded **as CMYK**, never converted to RGB.
+    Glyph pruning covers `Type0` fonts with `Identity-H/V` encoding over `CIDFontType2` (TrueType, or CFF-flavoured
+    OpenType embedded as `/FontFile2`). Glyph ids never change: unused TrueType glyphs become empty, and unused CFF
+    charstrings become `endchar` in a smaller CharStrings INDEX written in place, with the freed space zeroed. It is
+    all-or-nothing: if any content stream can't be read with certainty (inline images, malformed tokens), no font is
+    touched, and a font stays whole if it is in AcroForm `/DR` or referred to from anywhere the walk did not read. This added the `image` crate to the engine
     (the dev profile builds the image stack at opt-level 3 so debug runs stay usable).
 12. **The organizer drags with pointer events.** HTML5 drag and drop is blocked in WebView2 while Tauri's
     `dragDropEnabled` is on, so `features/organizer/` implements dragging itself. While the organizer is open, files
     dropped on the window are added to it instead of being opened as documents.
+13. **Tools hub and app views.** `stores/appModeStore.ts` holds the full-window view: `hub` (start screen, tool cards
+    from `features/hub/tools.ts`), `viewer` or `compress`. Loading a document switches to `viewer`; the toolbar's
+    **Tools** button returns to the hub without closing the document or dropping its annotations. Merge / Organize
+    keeps its own `open` flag and covers whichever view is current. Viewer shortcuts run only in `viewer`.
+14. **Compress PDF is single-file and keeps the catalog.** `pdf_engine::compress` runs the same levels as merge
+    (`compress::apply_compression`) on one whole document, so bookmarks, form fields and links survive. lopdf writes
+    no object streams, so a well-optimized source can come out *larger*; `compress_document` then writes the input
+    unchanged with a warning. A save never grows the file and never overwrites the source. Compressing the viewer's
+    document includes typed form values but not unsaved annotations (the screen says so). Compression now reads
+    `MediaBox` and `Resources` through the page tree, since a single file's pages may inherit them.
 
 ---
 
@@ -96,9 +112,11 @@ pdfreader/
 │  │  ├─ annotations/                   #   AnnotationOverlay (committed + live preview canvases), Toolbar
 │  │  ├─ watermark/                     #   Watermark / Stamp dialog, store, page selection
 │  │  ├─ thumbnails/                    #   sidebar thumbnails, drag-to-reorder → pageOps
+│  │  ├─ hub/                           #   Tools hub: tools.ts catalogue (tabs, filtering), Hub.tsx card grid
+│  │  ├─ compress/                      #   Compress PDF screen, compressStore (owns/releases picked docs), notice
 │  │  ├─ organizer/                     #   Merge / Organize: arrange.ts, organizerStore, PageGrid/PageThumb, gridGap, limiter, thumbnails
 │  │  └─ export/                        #   export dialog, warnings display
-│  ├─ stores/                           # (M3) Zustand: documentStore, annotationStore, toolStore, historyStore
+│  ├─ stores/                           # (M3) Zustand: documentStore, annotationStore, appModeStore (hub/viewer/compress)
 │  └─ hooks/                            # (M2) usePageVisibility, useDevicePixelRatio, useShortcuts, useAutosave
 └─ src-tauri/                           # Rust: native OS + file + heavy PDF mutation
    ├─ Cargo.toml                        # app crate + [workspace] containing engine/
@@ -115,6 +133,7 @@ pdfreader/
    │     ├─ document.rs                 #   open_document, read_document_bytes, close_document, drop handling
    │     ├─ export.rs                   #   export_document (save dialog → engine on blocking pool → atomic write)
    │     ├─ merge.rs                    #   pick_merge_files, merge_documents (save dialog → engine merge → atomic write)
+   │     ├─ compress.rs                 #   compress_document (save dialog → engine compress → atomic write)
    │     └─ drafts.rs                   #   save_draft, load_draft, delete_draft
    └─ engine/                           # `pdf-engine` crate: pure Rust, NO tauri dependency
       ├─ src/lib.rs                     #   export(), inspect()
@@ -123,7 +142,8 @@ pdfreader/
       ├─ src/flatten.rs                 #   content-stream writer, ExtGState/Font/XObject caches
       ├─ src/annots.rs                  #   /Annot writer (post-MVP stub, mapping documented)
       ├─ src/merge.rs                   #   merge(): pages from several sources, drops outlines/AcroForm with a warning
-      ├─ src/compress.rs  image_codec.rs #   compression levels Off/Lossless/Normal/Strong, JPEG re-encode if smaller
+      ├─ src/compress.rs  image_codec.rs #   compress() for one file + levels Off/Lossless/Normal/Strong, JPEG re-encode if smaller
+      ├─ src/fonts.rs  truetype.rs      #   Lossless: glyph usage walk (strict content lexer) + TrueType/CFF glyph pruning
       ├─ src/page_ops.rs                #   rotate / delete / reorder + page-tree rebuild
       ├─ src/resources.rs               #   inherited attributes, page-local resource merging
       ├─ src/text.rs  image.rs  content.rs  pdfobj.rs  inspect.rs  error.rs
@@ -149,6 +169,8 @@ files are opened from the OS event. A compromised webview therefore cannot read 
 | `export_document` | `{ payload: SavePdfPayload }` | `ExportResult \| null` | save dialog, engine runs on blocking pool |
 | `pick_merge_files` | — | `PickMergeResult` | multi-select picker; `{ opened: DocumentMetadata[], failed: { name, message }[] }`, both empty = cancelled |
 | `merge_documents` | `{ payload: MergePayload }` | `MergeResult \| null` | save dialog, merge on blocking pool, atomic write; refuses to overwrite a source; result includes `inputBytes` and `opened` (the merged file already loaded) |
+| `compress_document` | `{ payload: CompressPayload }` | `CompressResult \| null` | save dialog (`<name>-compressed.pdf`), single-file compression on blocking pool, atomic write; refuses to overwrite the source; writes the input unchanged if compression would not make it smaller; same result shape as `merge_documents` |
+| `estimate_compressed_size` | `{ docId, compression }` | `number` | bytes `compress_document` would write (runs the real compression in memory, writes nothing; capped at the input size). The Compress screen runs it for each level, one at a time, and shows the results beside the options |
 | `save_draft` | `{ draft: DraftDocument }` | `void` | atomic write |
 | `load_draft` | `{ sha256 }` | `DraftDocument \| null` | sha256 validated as 64 hex chars (no path traversal) |
 | `delete_draft` | `{ sha256 }` | `void` | |
@@ -258,5 +280,9 @@ Backing store px (canvas.width/height)                     ← pixels actually r
   stamp border primitives, engine export test (`exports_watermark_and_stamp_primitives`)
 - ✅ Merge / Organize: toolbar "Merge / Organize" opens a page grid (reorder, delete, add files, drop files),
   engine `merge` + compression levels, `pick_merge_files` / `merge_documents` commands, engine and frontend tests
+- ✅ Tools hub + Compress PDF: start screen with category tabs and tool cards, **Tools** button in the editor,
+  engine `compress` (keeps bookmarks/forms), `compress_document` command, engine and frontend tests
 - ⏳ M3 remaining: autosave drafts hook, unsaved-changes prompt on close, thumbnails
-- ⏳ Post-MVP: `/Annot` writer, embedded TrueType fonts, true redaction, printing, OCR plugin
+- ⏳ Post-MVP: `/Annot` writer, embedded TrueType fonts, true redaction, printing
+- ⏳ Next (see `docs/superpowers/specs/2026-12-02-tools-hub-compress-ocr-design.md`): PDF OCR, Image to Text,
+  Scan to PDF (files, camera, scanner)

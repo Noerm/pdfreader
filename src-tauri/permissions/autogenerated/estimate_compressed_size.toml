@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-estimate-compressed-size"
+description = "Enables the estimate_compressed_size command without any pre-configured scope."
+commands.allow = ["estimate_compressed_size"]
+
+[[permission]]
+identifier = "deny-estimate-compressed-size"
+description = "Denies the estimate_compressed_size command without any pre-configured scope."
+commands.deny = ["estimate_compressed_size"]

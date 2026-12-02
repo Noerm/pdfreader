@@ -269,7 +269,7 @@ fn trim(doc: &Document, resources: &Dictionary, used: &Used) -> Dictionary {
 }
 
 /// The page's content streams, decoded and joined; `None` if any can't be read.
-fn page_content(doc: &Document, page_id: ObjectId) -> Option<Vec<u8>> {
+pub(crate) fn page_content(doc: &Document, page_id: ObjectId) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     for id in doc.get_page_contents(page_id) {
         let stream = doc.get_object(id).ok()?.as_stream().ok()?;
@@ -280,7 +280,7 @@ fn page_content(doc: &Document, page_id: ObjectId) -> Option<Vec<u8>> {
 }
 
 /// The decoded stream data, or `None` if it can't be decoded with certainty.
-fn stream_data(stream: &Stream) -> Option<Vec<u8>> {
+pub(crate) fn stream_data(stream: &Stream) -> Option<Vec<u8>> {
     if stream.dict.get(b"Filter").is_err() {
         return Some(stream.content.clone());
     }

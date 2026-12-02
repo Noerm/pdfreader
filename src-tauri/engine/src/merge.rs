@@ -145,7 +145,7 @@ pub fn merge(request: &MergeRequest) -> Result<ExportOutput> {
     out.trailer.set("Root", Object::Reference(catalog_id));
 
     out.prune_objects();
-    apply_compression(&mut out, request.compression, &mut warnings)?;
+    crate::compress::apply_compression(&mut out, request.compression, &mut warnings);
 
     let mut bytes = Vec::new();
     out.save_to(&mut bytes)
@@ -383,17 +383,4 @@ fn parse_version(version: &str) -> (u32, u32) {
     let major = parts.next().and_then(|s| s.parse().ok()).unwrap_or(1);
     let minor = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
     (major, minor)
-}
-
-/// The single place compression levels plug in. Normal and Strong re-encode images first,
-/// so the lossless pass then prunes nothing they still need and leaves their JPEGs alone.
-fn apply_compression(doc: &mut Document, level: Compression, warnings: &mut Vec<String>) -> Result<()> {
-    match level {
-        Compression::Off => return Ok(()),
-        Compression::Lossless => {}
-        Compression::Normal => crate::compress::recompress_images(doc, 75, 150.0, warnings),
-        Compression::Strong => crate::compress::recompress_images(doc, 50, 100.0, warnings),
-    }
-    crate::compress::lossless(doc);
-    Ok(())
 }

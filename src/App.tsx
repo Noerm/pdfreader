@@ -1,6 +1,9 @@
 import { useEffect } from 'react';
 
+import { CompressTool } from './features/compress/CompressTool';
+import { useCompress } from './features/compress/compressStore';
 import { saveAs } from './features/export/saveAs';
+import { Hub } from './features/hub/Hub';
 import { Organizer } from './features/organizer/Organizer';
 import { useOrganizer } from './features/organizer/organizerStore';
 import { PdfViewer } from './features/viewer/PdfViewer';
@@ -10,6 +13,7 @@ import { useWatermarkDialog } from './features/watermark/watermarkDialogStore';
 import { onDocumentOpened } from './ipc/commands';
 import { defaultRegistry } from './plugins';
 import { SELECT_TOOL, useAnnotationStore, type TextStyle } from './stores/annotationStore';
+import { useAppMode } from './stores/appModeStore';
 import { useDocumentStore } from './stores/documentStore';
 import './features/viewer/viewer.css';
 import './styles.css';
@@ -30,12 +34,14 @@ export function App() {
   const notice = useDocumentStore((s) => s.notice);
 
   const organizerOpen = useOrganizer((s) => s.open);
+  const view = useAppMode((s) => s.view);
 
   // PDFs dropped on the window are opened by Rust, which then notifies us.
-  // While Merge / Organize is open they are added to it instead of the viewer.
+  // While Merge / Organize or Compress is open they go there instead of the viewer.
   useEffect(() => {
     const unlisten = onDocumentOpened((opened) => {
       if (useOrganizer.getState().open) useOrganizer.getState().addFiles([opened]);
+      else if (useAppMode.getState().view === 'compress') useCompress.getState().useDroppedFile(opened);
       else void useDocumentStore.getState().load(opened);
     });
     return () => void unlisten.then((stop) => stop()).catch(() => {});
@@ -47,6 +53,15 @@ export function App() {
       if (useWatermarkDialog.getState().open) return;
       // Merge / Organize has its own keys and the viewer is not shown.
       if (useOrganizer.getState().open) return;
+      // Other screens: only Ctrl+O (from the hub); viewer shortcuts must not act on a hidden document.
+      const view = useAppMode.getState().view;
+      if (view !== 'viewer') {
+        if (view === 'hub' && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') {
+          e.preventDefault();
+          void useDocumentStore.getState().openWithPicker();
+        }
+        return;
+      }
       const docs = useDocumentStore.getState();
       const annotations = useAnnotationStore.getState();
       const key = e.key.toLowerCase();
@@ -103,6 +118,22 @@ export function App() {
     return (
       <div className="app">
         <Organizer />
+      </div>
+    );
+  }
+
+  if (view === 'compress') {
+    return (
+      <div className="app">
+        <CompressTool />
+      </div>
+    );
+  }
+
+  if (view === 'hub') {
+    return (
+      <div className="app">
+        <Hub />
       </div>
     );
   }

@@ -1,17 +1,55 @@
-//! Size reduction for merged documents.
+//! Size reduction: the compression levels shared by `merge` and the single-file `compress`.
 
 use std::collections::{HashMap, HashSet};
 
 use ::image::imageops::FilterType;
-use lopdf::{Dictionary, Document, Object, ObjectId};
+use lopdf::{Document, Object, ObjectId};
 
-use crate::image_codec::{self, Skip};
+use crate::error::{EngineError, Result as EngineResult};
+use crate::fonts;
+use crate::image_codec::{self, Decoded, Skip};
+use crate::merge::Compression;
+use crate::{load, ExportOutput};
 
 const IMAGES_KEPT: &str = "Some images could not be compressed and were kept as they are.";
 
-/// Lossless size reduction: drops page thumbnails and `/PieceInfo`, prunes unreferenced
-/// objects, then Flate-encodes every stream that isn't already filtered.
+/// Compresses one whole document at `level`. Unlike `merge`, the catalog is kept as it is:
+/// bookmarks, form fields, named destinations and links all survive. Encrypted files are refused.
+///
+/// The result can still be larger than the input (e.g. a source that used object streams,
+/// which this writer does not produce); callers decide what to do with such a result.
+pub fn compress(input: &[u8], level: Compression) -> EngineResult<ExportOutput> {
+    let mut doc = load(input)?;
+    // The file is rewritten whole: links to earlier revisions' xref sections (incremental
+    // updates) would point at offsets that no longer exist, and readers reject the file.
+    doc.trailer.remove(b"Prev");
+    doc.trailer.remove(b"XRefStm");
+    let page_count = doc.get_pages().len() as u32;
+    let mut warnings = Vec::new();
+    apply_compression(&mut doc, level, &mut warnings);
+    let mut bytes = Vec::new();
+    doc.save_to(&mut bytes)
+        .map_err(|e| EngineError::Write(e.to_string()))?;
+    Ok(ExportOutput { bytes, page_count, warnings })
+}
+
+/// The single place compression levels plug in. Normal and Strong re-encode images first,
+/// so the lossless pass then prunes nothing they still need and leaves their JPEGs alone.
+pub(crate) fn apply_compression(doc: &mut Document, level: Compression, warnings: &mut Vec<String>) {
+    match level {
+        Compression::Off => return,
+        Compression::Lossless => {}
+        Compression::Normal => recompress_images(doc, 75, 150.0, warnings),
+        Compression::Strong => recompress_images(doc, 50, 100.0, warnings),
+    }
+    lossless(doc);
+}
+
+/// Lossless size reduction: empties unused glyphs of embedded fonts (see
+/// [`fonts::prune_embedded_fonts`]), drops page thumbnails and `/PieceInfo`, prunes
+/// unreferenced objects, then Flate-encodes every stream that isn't already filtered.
 pub(crate) fn lossless(doc: &mut Document) {
+    fonts::prune_embedded_fonts(doc);
     let page_ids: Vec<_> = doc.get_pages().values().copied().collect();
     for id in page_ids {
         if let Some(Object::Dictionary(page)) = doc.objects.get_mut(&id) {
@@ -80,33 +118,54 @@ pub(crate) fn recompress_images(doc: &mut Document, quality: u8, dpi: f64, warni
 /// The new JPEG data and size, or `None` if it would not be smaller than what's there.
 fn reencode(stream: &lopdf::Stream, quality: u8, max_side: u32) -> Result<Option<(Vec<u8>, u32, u32)>, Skip> {
     let Some(info) = image_codec::eligible(stream) else { return Ok(None) };
-    let mut img = image_codec::decode(stream, &info)?;
-    let (w, h) = (img.width(), img.height());
-    let longest = w.max(h);
-    if longest > max_side {
+    let fit = |w: u32, h: u32| {
+        let longest = w.max(h);
+        if longest <= max_side {
+            return (w, h);
+        }
         let scale = max_side as f64 / longest as f64;
-        let fit = |v: u32| ((v as f64 * scale).round() as u32).clamp(1, max_side);
-        img = img.resize_exact(fit(w), fit(h), FilterType::Triangle);
-    }
-    let mut jpeg = Vec::new();
-    // Not `encode_image(&img)`: through `DynamicImage` it would see RGBA and write gray as RGB.
-    ::image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, quality)
-        .encode(img.as_bytes(), img.width(), img.height(), img.color().into())
-        .map_err(|_| Skip::Failed)?;
-    Ok((jpeg.len() < stream.content.len()).then(|| (jpeg, img.width(), img.height())))
+        let side = |v: u32| ((v as f64 * scale).round() as u32).clamp(1, max_side);
+        (side(w), side(h))
+    };
+    let (jpeg, width, height) = match image_codec::decode(stream, &info)? {
+        Decoded::Image(mut img) => {
+            let (w, h) = fit(img.width(), img.height());
+            if (w, h) != (img.width(), img.height()) {
+                img = img.resize_exact(w, h, FilterType::Triangle);
+            }
+            let mut jpeg = Vec::new();
+            // Not `encode_image(&img)`: through `DynamicImage` it would see RGBA and write gray as RGB.
+            ::image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, quality)
+                .encode(img.as_bytes(), img.width(), img.height(), img.color().into())
+                .map_err(|_| Skip::Failed)?;
+            (jpeg, img.width(), img.height())
+        }
+        // Stays CMYK: converting to RGB would change the printed colours.
+        Decoded::Cmyk(mut px) => {
+            let (w, h) = fit(px.width, px.height);
+            if (w, h) != (px.width, px.height) {
+                px.data = image_codec::downscale(&px.data, px.width, px.height, 4, w, h);
+                (px.width, px.height) = (w, h);
+            }
+            (image_codec::encode_cmyk_jpeg(&px, quality)?, w, h)
+        }
+    };
+    Ok((jpeg.len() < stream.content.len()).then_some((jpeg, width, height)))
 }
 
 /// The longer MediaBox side of the largest page, and per image drawn directly by a page
-/// (through the page's `/Resources /XObject`), that of the largest such page.
+/// (through the page's own or inherited `/Resources /XObject`), that of the largest such page.
 fn page_sides(doc: &Document) -> (f64, HashMap<ObjectId, f64>) {
     let mut largest: f64 = 0.0;
     let mut sides: HashMap<ObjectId, f64> = HashMap::new();
     for &page_id in doc.get_pages().values() {
-        let Ok(page) = doc.get_dictionary(page_id) else { continue };
-        let Some(side) = media_box_side(doc, page) else { continue };
+        // Both may be inherited from a `/Pages` ancestor (merge materializes them first; a
+        // single-file compress does not).
+        let attribute = |key: &[u8]| crate::pdfobj::inherited(doc, page_id, key).ok().flatten();
+        let Some(side) = attribute(b"MediaBox").and_then(|b| media_box_side(doc, b)) else { continue };
         largest = largest.max(side);
-        let xobjects = page
-            .get(b"Resources")
+        let xobjects = attribute(b"Resources")
+            .ok_or(lopdf::Error::DictKey)
             .and_then(|r| resolve(doc, r).as_dict())
             .and_then(|r| r.get(b"XObject"))
             .and_then(|x| resolve(doc, x).as_dict());
@@ -121,8 +180,8 @@ fn page_sides(doc: &Document) -> (f64, HashMap<ObjectId, f64>) {
     (largest, sides)
 }
 
-fn media_box_side(doc: &Document, page: &Dictionary) -> Option<f64> {
-    let rect = resolve(doc, page.get(b"MediaBox").ok()?).as_array().ok()?;
+fn media_box_side(doc: &Document, media_box: &Object) -> Option<f64> {
+    let rect = resolve(doc, media_box).as_array().ok()?;
     let n: Vec<f64> = rect
         .iter()
         .map(|v| match resolve(doc, v) {

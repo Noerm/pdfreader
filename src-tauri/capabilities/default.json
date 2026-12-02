@@ -12,6 +12,8 @@
     "allow-export-document",
     "allow-pick-merge-files",
     "allow-merge-documents",
+    "allow-compress-document",
+    "allow-estimate-compressed-size",
     "allow-save-draft",
     "allow-load-draft",
     "allow-delete-draft"

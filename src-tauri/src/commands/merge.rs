@@ -60,7 +60,7 @@ fn dedupe_sources<'a>(ids: impl Iterator<Item = &'a str>) -> (Vec<String>, Vec<u
     (order, mapped)
 }
 
-fn same_file(a: &Path, b: &Path) -> bool {
+pub(super) fn same_file(a: &Path, b: &Path) -> bool {
     match (a.canonicalize(), b.canonicalize()) {
         (Ok(x), Ok(y)) => x == y,
         _ => a == b,

@@ -2,6 +2,7 @@ import { defaultRegistry } from '../../plugins';
 import type { Rgb, StandardFont } from '../../plugins/primitives';
 import type { TextBoxAnnotation } from '../../plugins/tools/textBox';
 import { colorFor, SELECT_TOOL, useAnnotationStore } from '../../stores/annotationStore';
+import { useAppMode } from '../../stores/appModeStore';
 import { useDocumentStore } from '../../stores/documentStore';
 import { saveAs } from '../export/saveAs';
 import { useOrganizer } from '../organizer/organizerStore';
@@ -65,6 +66,9 @@ export function Toolbar() {
   return (
     <header className="toolbar">
       <div className="toolbar-row">
+        <button onClick={() => useAppMode.getState().setView('hub')} title="All tools: compress, merge, watermark and more">
+          Tools
+        </button>
         <button onClick={() => void openWithPicker()} title="Open PDF (Ctrl+O)">
           Open…
         </button>

@@ -8,6 +8,9 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 
 import { IpcError } from './errors';
 import type {
+  Compression,
+  CompressPayload,
+  CompressResult,
   DocumentMetadata,
   DraftDocument,
   ExportResult,
@@ -47,6 +50,13 @@ export const ipc = {
 
   /** Native save dialog + merge of the listed pages. `null` when cancelled. */
   mergeDocuments: (payload: MergePayload) => call<MergeResult | null>('merge_documents', { payload }),
+
+  /** Native save dialog + single-file compression; never overwrites the source. `null` when cancelled. */
+  compressDocument: (payload: CompressPayload) => call<CompressResult | null>('compress_document', { payload }),
+
+  /** Bytes `compressDocument` would write at this level; runs the compression in memory, writes nothing. */
+  estimateCompressedSize: (docId: string, compression: Compression) =>
+    call<number>('estimate_compressed_size', { docId, compression }),
 
   saveDraft: (draft: DraftDocument) => call<void>('save_draft', { draft }),
   loadDraft: (sha256: string) => call<DraftDocument | null>('load_draft', { sha256 }),

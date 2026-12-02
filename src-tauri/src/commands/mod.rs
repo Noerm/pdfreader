@@ -1,6 +1,7 @@
 //! Thin `#[tauri::command]` adapters: validate input, move heavy work to the blocking
 //! pool, map errors. No PDF logic lives here — that is `pdf-engine`'s job.
 
+pub mod compress;
 pub mod document;
 pub mod drafts;
 pub mod export;

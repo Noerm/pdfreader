@@ -9,8 +9,25 @@ A desktop PDF reader and editor built with [Tauri v2](https://tauri.app) (Rust) 
 - Annotation tools: highlight, ink, text box, rectangle / cover, image stamp
 - **Watermark / Stamp**: custom text as a diagonal full-page watermark or a bordered rubber stamp, with color, opacity, rotation and size; apply to all pages, the current page or a custom range (e.g. `1-3, 7`)
 - **Merge / Organize**: combine pages from several PDFs into one file; reorder by dragging, delete or add pages, with a compression level: Off, Lossless (default), Normal or Strong (smaller images). Bookmarks and fillable form fields are not carried over (you are warned)
+- **Tools hub**: a start screen with every tool as a card, grouped into tabs (Optimize, Organize, Edit); the **Tools** button returns to it from the editor
+- **Compress PDF**: make one PDF smaller (Lossless, Normal or Strong), with the estimated size shown for each level before saving and the size before and after once saved; bookmarks, links and form fields are kept, the original is never changed, and if the file can't be made smaller an unchanged copy is saved
 - Undo / redo
 - Export flattens everything into the PDF's page content
+
+## Compression levels
+
+Compress PDF and the Merge / Organize screen use the same levels:
+
+| Level | What it does | Quality |
+|---|---|---|
+| **Off** | Saves as is (Merge only) | Unchanged |
+| **Lossless** | Removes waste (thumbnails, unused objects), removes unused characters from embedded fonts, and compresses uncompressed data | Pages look exactly the same |
+| **Normal** | Lossless, plus large photos and scans re-saved as JPEG at 150 DPI | Good for sharing and email |
+| **Strong** | Lossless, plus photos at 100 DPI and lower JPEG quality | Smallest file, visibly softer images |
+
+- CMYK (print-colour) photos stay in CMYK, so colours don't shift.
+- An image is replaced only if the new version is smaller, and never enlarged.
+- Fonts are shrunk only when every character the document uses can be accounted for. Fonts used by fillable form fields are left whole.
 
 ## Development
 

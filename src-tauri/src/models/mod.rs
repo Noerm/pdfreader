@@ -124,6 +124,19 @@ pub struct MergeResult {
     pub opened: DocumentMetadata,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompressPayload {
+    pub doc_id: String,
+    #[serde(default)]
+    pub compression: Compression,
+    #[serde(default)]
+    pub suggested_file_name: Option<String>,
+}
+
+/// Same shape as a merge result: sizes before and after, and the saved file already loaded.
+pub type CompressResult = MergeResult;
+
 /// Autosaved working state. `annotations` are tool-owned JSON the backend never interprets.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
