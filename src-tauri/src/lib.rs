@@ -25,6 +25,8 @@ pub fn run() {
             commands::export::export_document,
             commands::merge::pick_merge_files,
             commands::merge::merge_documents,
+            commands::compress::compress_document,
+            commands::compress::estimate_compressed_size,
             commands::drafts::save_draft,
             commands::drafts::load_draft,
             commands::drafts::delete_draft,

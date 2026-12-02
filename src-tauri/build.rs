@@ -10,6 +10,8 @@ fn main() {
             "export_document",
             "pick_merge_files",
             "merge_documents",
+            "compress_document",
+            "estimate_compressed_size",
             "save_draft",
             "load_draft",
             "delete_draft",

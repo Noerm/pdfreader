@@ -7,6 +7,7 @@ mod compress;
 mod content;
 mod error;
 mod flatten;
+mod fonts;
 mod image;
 mod image_codec;
 mod inspect;
@@ -16,6 +17,7 @@ mod pdfobj;
 mod primitives;
 mod resources;
 mod text;
+mod truetype;
 mod used_resources;
 mod writer;
 
@@ -25,6 +27,7 @@ use lopdf::Document;
 
 pub use error::{EngineError, Result};
 pub use inspect::{DocumentInfo, PageGeometry};
+pub use compress::compress;
 pub use merge::*;
 pub use primitives::*;
 pub use text::{encode_winansi, wrap_lines};

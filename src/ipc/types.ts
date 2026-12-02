@@ -76,6 +76,14 @@ export interface MergeResult extends ExportResult {
   opened: DocumentMetadata;
 }
 
+export interface CompressPayload {
+  docId: string;
+  compression: Compression;
+  suggestedFileName?: string;
+}
+/** Same shape as a merge result: sizes before and after, and the saved file already loaded. */
+export type CompressResult = MergeResult;
+
 export interface DraftDocument {
   schemaVersion: number;
   docSha256: string;
