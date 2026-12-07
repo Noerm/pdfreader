@@ -94,7 +94,7 @@ describe('tool sessions', () => {
   it('highlight drag commits one annotation in PDF space', () => {
     const committed: AnnotationBase[] = [];
     const ctx: ToolContext = {
-      style: { color: [1, 1, 0], strokeWidth: 2, fontSize: 12, font: 'helvetica', letterSpacing: 0, bold: false, italic: false, opacity: 1, fillShapes: false },
+      style: { color: [1, 1, 0], strokeWidth: 2, fontSize: 12, font: 'helvetica', letterSpacing: 0, bold: false, italic: false, opacity: 1, fillShapes: false, transparentImages: false },
       newId: () => 'id-1',
       pageBounds: () => ({ x: 0, y: 0, width: 612, height: 792 }),
       setPreview: () => {},
@@ -171,6 +171,7 @@ describe('text box fit to printed box', () => {
     italic: false,
     opacity: 1,
     fillShapes: false,
+    transparentImages: false,
   };
 
   it('puts one letter in each box of a row', () => {

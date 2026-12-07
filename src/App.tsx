@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 
+import { copyItem, duplicateItem, hasCopiedItem, pasteItem } from './features/annotations/itemActions';
 import { CompressTool } from './features/compress/CompressTool';
 import { useCompress } from './features/compress/compressStore';
 import { saveAs } from './features/export/saveAs';
@@ -79,6 +80,12 @@ export function App() {
         if (!isTyping(e.target)) {
           actions.z = e.shiftKey ? annotations.redo : annotations.undo;
           actions.y = annotations.redo;
+          // Copy / paste / duplicate added items. Ctrl+C on selected page text keeps copying the text.
+          const selectedId = annotations.selectedId;
+          const textSelected = (window.getSelection()?.toString() ?? '') !== '';
+          if (selectedId && !textSelected) actions.c = () => copyItem(selectedId);
+          if (selectedId) actions.d = () => duplicateItem(selectedId);
+          if (hasCopiedItem()) actions.v = () => void pasteItem(docs.currentPage);
           // Bold/italic for the selected text box, or for new text while the text tool is on.
           const selected = annotations.annotations.find((a) => a.id === annotations.selectedId);
           const text = selected?.tool === 'textBox' ? (selected as unknown as TextStyle) : null;
@@ -97,9 +104,14 @@ export function App() {
       }
 
       if (isTyping(e.target) || e.altKey) return;
+      const selected = annotations.annotations.find((a) => a.id === annotations.selectedId);
       if ((e.key === 'Delete' || e.key === 'Backspace') && annotations.selectedId) {
         e.preventDefault();
         annotations.remove(annotations.selectedId);
+      } else if ((e.key === 'Enter' || e.key === 'F2') && selected && defaultRegistry.get(selected.tool)?.edit) {
+        // Edit the selected text box, cursor at the end.
+        e.preventDefault();
+        annotations.requestEdit(selected.id);
       } else if (e.key === 'Escape') {
         if (annotations.activeTool !== SELECT_TOOL) annotations.setTool(SELECT_TOOL);
         else annotations.select(null);

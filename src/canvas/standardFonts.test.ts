@@ -26,4 +26,12 @@ describe('standard fonts (parity with Rust text.rs)', () => {
     expect([...'Café –'].map(encodeWinAnsi)).toEqual([0x43, 0x61, 0x66, 0xe9, 0x20, 0x96]);
     expect(findUnencodable('Selamat datang 中文 😀')).toEqual(['中', '文', '😀']);
   });
+
+  it('measures Times like the Rust engine, in every style', () => {
+    // Same values as text.rs `measures_times_in_every_style`.
+    expect(measureText('Hello', 'times', 10)).toBeCloseTo(22.22, 9);
+    expect(measureText('Hello', 'times', 10, 0, true)).toBeCloseTo(22.78, 9);
+    expect(measureText('Ready', 'times', 10)).toBeCloseTo(25.55, 9);
+    expect(measureText('Ready', 'times', 10, 0, false, true)).toBeCloseTo(24.99, 9);
+  });
 });

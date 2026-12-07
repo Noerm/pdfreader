@@ -87,8 +87,40 @@ export function fitToBox(box: PrintedBox, style: ToolStyle): Fit {
   };
 }
 
+/**
+ * Where in `a.text` a click at `point` puts the caret: the line under the point, then the gap
+ * between characters nearest to it. Mirrors `wrapLines`, which keeps every character except the
+ * single space at a wrap and the `\n` between paragraphs.
+ */
+export function caretAt(a: TextBoxAnnotation, point: PdfPoint): number {
+  const lineStep = a.fontSize * a.lineHeight;
+  const row = Math.max(0, Math.floor((a.y - point.y) / lineStep));
+  const starts: { start: number; line: string }[] = [];
+  let paragraphStart = 0;
+  for (const rawParagraph of a.text.split('\n')) {
+    const paragraph = rawParagraph.replace(/\r+$/, '');
+    let pos = paragraphStart;
+    for (const line of wrapLines(paragraph, a.font, a.fontSize, a.width, a.letterSpacing, a.bold, a.italic)) {
+      while (!a.text.startsWith(line, pos) && a.text[pos] === ' ') pos++;
+      starts.push({ start: pos, line });
+      pos += line.length;
+    }
+    paragraphStart += rawParagraph.length + 1;
+  }
+  const { start, line } = starts[Math.min(row, starts.length - 1)]!;
+  let x = a.x;
+  let col = 0;
+  for (const ch of line) {
+    const w = charWidth(ch, a.font, a.fontSize, a.bold, a.italic) + a.letterSpacing;
+    if (point.x < x + w / 2) break;
+    x += w;
+    col++;
+  }
+  return start + col;
+}
+
 function layout(a: TextBoxAnnotation) {
-  const lines = wrapLines(a.text, a.font, a.fontSize, a.width, a.letterSpacing, a.bold);
+  const lines = wrapLines(a.text, a.font, a.fontSize, a.width, a.letterSpacing, a.bold, a.italic);
   const lineStep = a.fontSize * a.lineHeight;
   const height = Math.max(1, lines.length) * lineStep;
   return { lines, lineStep, height };
@@ -178,7 +210,7 @@ export const textBoxTool: EditorTool<TextBoxAnnotation> = {
       let x = 0;
       for (const ch of line) {
         g.fillText(ch, x, 0);
-        x += charWidth(ch, a.font, a.fontSize, a.bold) + a.letterSpacing;
+        x += charWidth(ch, a.font, a.fontSize, a.bold, a.italic) + a.letterSpacing;
       }
       g.restore();
     });
@@ -214,7 +246,7 @@ export const textBoxTool: EditorTool<TextBoxAnnotation> = {
     return { ...a, x: a.x + a.width - width, width };
   },
 
-  async edit(a, ctx) {
+  async edit(a, ctx, at) {
     const lineStep = a.fontSize * a.lineHeight;
     const text = await ctx.editText(
       a.page,
@@ -229,6 +261,7 @@ export const textBoxTool: EditorTool<TextBoxAnnotation> = {
         italic: a.italic,
         color: a.color,
       },
+      at ? caretAt(a, at) : a.text.length,
     );
     if (text === null || text === a.text) return null;
     return text.trim() === '' ? 'delete' : { ...a, text };
@@ -241,7 +274,9 @@ export const textBoxTool: EditorTool<TextBoxAnnotation> = {
   deserialize(json) {
     expectSchema(json, SCHEMA);
     const font = json.font ?? 'helvetica';
-    if (font !== 'helvetica' && font !== 'courier') throw new Error('"font" must be helvetica or courier');
+    if (font !== 'helvetica' && font !== 'courier' && font !== 'times') {
+      throw new Error('"font" must be helvetica, courier or times');
+    }
     return {
       ...baseOf(json),
       tool: 'textBox',

@@ -13,12 +13,15 @@ const passesThrough = (a: AnnotationBase) =>
 
 /**
  * The annotations a pointer event may grab, bottom to top. In Select mode any annotation (but see
- * `passesThrough`); with a drawing tool only the selected one.
+ * `passesThrough`); with a drawing tool the selected one, plus any of `ownTool`'s own annotations
+ * (a tool that can edit them passes its id, so e.g. the Text tool clicks into existing text).
  */
 export function pickCandidates(
   annotations: readonly AnnotationBase[],
-  opts: { selectMode: boolean; selectedId: string | null; purpose: PickPurpose },
+  opts: { selectMode: boolean; selectedId: string | null; purpose: PickPurpose; ownTool?: string },
 ): AnnotationBase[] {
-  const pool = opts.selectMode ? annotations : annotations.filter((a) => a.id === opts.selectedId);
+  const pool = opts.selectMode
+    ? annotations
+    : annotations.filter((a) => a.id === opts.selectedId || (opts.ownTool !== undefined && a.tool === opts.ownTool));
   return opts.purpose === 'press' ? pool.filter((a) => !passesThrough(a)) : [...pool];
 }

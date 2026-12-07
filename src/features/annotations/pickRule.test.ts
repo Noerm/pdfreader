@@ -27,4 +27,15 @@ describe('pickCandidates', () => {
     expect(pickCandidates(all, { selectMode: false, selectedId: null, purpose: 'press' })).toEqual([]);
     expect(pickCandidates(all, { selectMode: false, selectedId: 'diag', purpose: 'press' })).toEqual([]);
   });
+
+  it("offers a tool's own annotations when it can edit them", () => {
+    const text = { ...base, id: 'text', tool: 'textBox' } as AnnotationBase;
+    const list = [ink, text, stamp];
+    expect(pickCandidates(list, { selectMode: false, selectedId: null, purpose: 'press', ownTool: 'textBox' })).toEqual([
+      text,
+    ]);
+    expect(
+      pickCandidates(list, { selectMode: false, selectedId: 'stamp', purpose: 'press', ownTool: 'textBox' }),
+    ).toEqual([text, stamp]);
+  });
 });

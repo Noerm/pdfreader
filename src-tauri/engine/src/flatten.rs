@@ -185,7 +185,7 @@ impl PageWriter for FlattenWriter {
                 DrawPrimitive::Text(t) => {
                     let font = self.font(doc, t.font_family, t.bold, t.italic);
                     register(&mut used, "Font", &font);
-                    let lines = wrap_lines(&t.text, t.font_family, t.font_size, t.width, t.letter_spacing, t.bold);
+                    let lines = wrap_lines(&t.text, t.font_family, t.font_size, t.width, t.letter_spacing, t.bold, t.italic);
                     let first_baseline = t.y - t.font_family.ascent() * t.font_size / 1000.0;
 
                     out.raw("q");

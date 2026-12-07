@@ -10,7 +10,7 @@ export type Rgba = readonly [r: number, g: number, b: number, a: number];
 export type BlendMode = 'normal' | 'multiply';
 export type LineCap = 'butt' | 'round' | 'square';
 export type LineJoin = 'miter' | 'round' | 'bevel';
-export type StandardFont = 'helvetica' | 'courier';
+export type StandardFont = 'helvetica' | 'courier' | 'times';
 export type ImageFormat = 'png' | 'jpeg';
 
 export interface RectPrimitive {
