@@ -13,6 +13,8 @@ interface Props {
   scale: number;
   look: TextEditorLook;
   initial: string;
+  /** Where the text cursor starts in `initial` (default: the end). */
+  caret?: number;
   onDone(text: string | null): void;
 }
 
@@ -20,7 +22,7 @@ interface Props {
  * Textarea placed exactly where the text will be drawn, styled with the same font metrics.
  * Enter commits, Shift+Enter adds a line, Escape cancels, clicking elsewhere commits.
  */
-export function InlineTextEditor({ left, top, width, scale, look, initial, onDone }: Props) {
+export function InlineTextEditor({ left, top, width, scale, look, initial, caret, onDone }: Props) {
   const ref = useRef<HTMLTextAreaElement>(null);
   const done = useRef(false);
   const [unsupported, setUnsupported] = useState(() => findUnencodable(initial));
@@ -43,12 +45,13 @@ export function InlineTextEditor({ left, top, width, scale, look, initial, onDon
     if (!el) return;
     fit();
     el.focus();
-    el.setSelectionRange(el.value.length, el.value.length);
+    const at = Math.max(0, Math.min(caret ?? el.value.length, el.value.length));
+    el.setSelectionRange(at, at);
+    // The caret only is placed once, when the editor opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const style: CSSProperties = {
-    left,
-    top,
     width,
     fontFamily: FONT_CSS[look.font],
     fontSize: look.fontSize * scale,
@@ -59,8 +62,14 @@ export function InlineTextEditor({ left, top, width, scale, look, initial, onDon
     color: cssColor(look.color),
   };
 
+  // The box sits where the text will be drawn; the hint follows the textarea as it grows.
   return (
-    <>
+    <div className="inline-text-box" style={{ left, top }}>
+      {unsupported.length > 0 && (
+        <div className="inline-text-warning">
+          Can&apos;t be saved with the built-in font (will become &quot;?&quot;): {unsupported.join(' ')}
+        </div>
+      )}
       <textarea
         ref={ref}
         className="inline-text-editor"
@@ -83,13 +92,10 @@ export function InlineTextEditor({ left, top, width, scale, look, initial, onDon
             finish(e.currentTarget.value);
           }
         }}
-        title="Enter to finish, Shift+Enter for a new line, Esc to cancel"
       />
-      {unsupported.length > 0 && (
-        <div className="inline-text-warning" style={{ left, top: top - 22 }}>
-          Can&apos;t be saved with the built-in font (will become &quot;?&quot;): {unsupported.join(' ')}
-        </div>
-      )}
-    </>
+      <div className="inline-text-hint">
+        <kbd>Enter</kbd> done · <kbd>Shift</kbd>+<kbd>Enter</kbd> new line · <kbd>Esc</kbd> cancel
+      </div>
+    </div>
   );
 }

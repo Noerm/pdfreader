@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import {
   backingStoreSize,
@@ -26,6 +26,7 @@ import { colorFor, SELECT_TOOL, useAnnotationStore } from '../../stores/annotati
 import { useWatermarkDialog } from '../watermark/watermarkDialogStore';
 import { findPrintedBox } from './findPrintedBox';
 import { InlineTextEditor } from './InlineTextEditor';
+import { ItemBar, ItemMenu } from './ItemMenu';
 import { newAnnotationId, pageBounds } from './pageBounds';
 import { pickImageFile } from './pickImage';
 import { pickCandidates, type PickPurpose } from './pickRule';
@@ -42,6 +43,8 @@ interface EditorRequest {
   rect: PdfRect;
   initial: string;
   look: TextEditorLook;
+  /** Where the text cursor starts in `initial`. */
+  caret: number;
   resolve(text: string | null): void;
 }
 
@@ -86,11 +89,16 @@ export const AnnotationOverlay = memo(function AnnotationOverlay({ page, scale, 
   const allAnnotations = useAnnotationStore((s) => s.annotations);
   const selectedId = useAnnotationStore((s) => s.selectedId);
   const activeTool = useAnnotationStore((s) => s.activeTool);
+  const editRequest = useAnnotationStore((s) => s.editRequest);
 
   const [preview, setPreview] = useState<AnnotationBase | null>(null);
   const [dragged, setDragged] = useState<AnnotationBase | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editor, setEditor] = useState<EditorRequest | null>(null);
+  // Set synchronously, so the click that opened an editor can't open a second one (e.g. its dblclick).
+  const editing = useRef(false);
+  /** Right-click / ⋯ menu: viewport position and the item it is for. */
+  const [menu, setMenu] = useState<{ x: number; y: number; id: string } | null>(null);
   const [redrawTick, setRedrawTick] = useState(0);
 
   const transform: PageTransform = useMemo(
@@ -123,6 +131,7 @@ export const AnnotationOverlay = memo(function AnnotationOverlay({ page, scale, 
           ...s.textStyle,
           opacity: 1,
           fillShapes: s.fillShapes,
+          transparentImages: s.transparentImages,
         };
       },
       newId: newAnnotationId,
@@ -133,8 +142,10 @@ export const AnnotationOverlay = memo(function AnnotationOverlay({ page, scale, 
         store.add(annotation);
         if (opts?.select) store.select(annotation.id);
       },
-      editText: (_page, rect, initial, look) =>
-        new Promise((resolve) => setEditor({ rect, initial, look: look ?? DEFAULT_LOOK, resolve })),
+      editText: (_page, rect, initial, look, caret) =>
+        new Promise((resolve) =>
+          setEditor({ rect, initial, look: look ?? DEFAULT_LOOK, caret: caret ?? initial.length, resolve }),
+        ),
       pickImage: pickImageFile,
       findBox: (_page, point) => {
         if (!useAnnotationStore.getState().fitToBoxes) return null;
@@ -170,15 +181,60 @@ export const AnnotationOverlay = memo(function AnnotationOverlay({ page, scale, 
     };
   };
 
-  // Pick, drag-move, resize and double-click-edit annotations, plus the hover cursor. Capture phase
+  /** Opens `a`'s own editor (text cursor at `at`, if given) and applies the result as one undo step. */
+  const openEditor = (a: AnnotationBase, tool: EditorTool, at?: PdfPoint) => {
+    if (!tool.edit || editing.current) return;
+    editing.current = true;
+    setEditingId(a.id);
+    void tool
+      .edit(a, ctx, at)
+      .then((result) => {
+        const store = useAnnotationStore.getState();
+        if (result === 'delete') store.remove(a.id);
+        else if (result) store.replace(result);
+      })
+      .finally(() => {
+        editing.current = false;
+        setEditingId(null);
+      });
+  };
+
+  /** How `a` is edited from the bar or menu, or undefined if it can't be. */
+  const editActionFor = (a: AnnotationBase): (() => void) | undefined => {
+    if (a.tool === 'watermark') {
+      return () => useWatermarkDialog.getState().openEdit(a as WatermarkAnnotation, page.rotation);
+    }
+    const tool = registry.get(a.tool);
+    return tool?.edit ? () => openEditor(a, tool) : undefined;
+  };
+
+  const closeMenu = useCallback(() => setMenu(null), []);
+
+  // Enter / F2 on a selected annotation (see App.tsx): the page showing it opens its editor.
+  useEffect(() => {
+    if (!editRequest) return;
+    const a = annotations.find((x) => x.id === editRequest);
+    const tool = a && registry.get(a.tool);
+    if (!a || !tool) return;
+    useAnnotationStore.getState().requestEdit(null);
+    openEditor(a, tool);
+    // openEditor only reads refs, ctx and stable setters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editRequest, annotations, registry]);
+
+  // Pick, drag-move, resize and edit annotations, plus the hover cursor. Capture phase
   // on the page, so it runs before the text/form layers (and the active tool) and only swallows
   // events that grab an annotation. In Select mode any annotation can be grabbed; with a drawing
-  // tool only the selected one, so e.g. a just-typed text box can be adjusted straight away.
-  // Diagonal watermarks are only reachable by double-click (see pickRule.ts).
+  // tool only the selected one, so e.g. a just-typed text box can be adjusted straight away, plus
+  // the tool's own annotations if it can edit them (the Text tool clicks into existing text).
+  // A click without dragging edits text: with the Text tool, or on an already selected box in Select
+  // mode; double-click edits in Select mode too. Diagonal watermarks are only reachable by
+  // double-click (see pickRule.ts).
   useEffect(() => {
     const pageEl = root.current?.parentElement;
     if (!pageEl) return;
     const selectMode = activeTool === SELECT_TOOL;
+    const ownTool = !selectMode && registry.get(activeTool)?.edit ? activeTool : undefined;
 
     const pick = (e: MouseEvent, purpose: PickPurpose): Grab | null => {
       const point = toToolEvent(e as PointerEvent).point;
@@ -193,7 +249,7 @@ export const AnnotationOverlay = memo(function AnnotationOverlay({ page, scale, 
         }
       }
       const tolerance = HIT_TOLERANCE_PX / scale;
-      const candidates = pickCandidates(annotations, { selectMode, selectedId, purpose });
+      const candidates = pickCandidates(annotations, { selectMode, selectedId, purpose, ownTool });
       for (let i = candidates.length - 1; i >= 0; i--) {
         const a = candidates[i]!;
         const tool = registry.get(a.tool);
@@ -219,7 +275,8 @@ export const AnnotationOverlay = memo(function AnnotationOverlay({ page, scale, 
     };
 
     const onPointerDown = (e: PointerEvent) => {
-      if (e.button !== 0 || editor) return;
+      if (e.button !== 0 || editor || editing.current) return;
+      if ((e.target as Element | null)?.closest?.('.item-bar')) return;
       const found = pick(e, 'press');
       const store = useAnnotationStore.getState();
       if (!found) {
@@ -228,6 +285,7 @@ export const AnnotationOverlay = memo(function AnnotationOverlay({ page, scale, 
       }
       e.preventDefault();
       e.stopPropagation();
+      const wasSelected = store.selectedId === found.a.id;
       store.select(found.a.id);
       const { handle, tool } = found;
       if (handle ? !tool.resize : !tool.translate) return;
@@ -248,12 +306,16 @@ export const AnnotationOverlay = memo(function AnnotationOverlay({ page, scale, 
         window.removeEventListener('pointerup', onUp);
         setDragged(null);
         if (moved) useAnnotationStore.getState().replace(moved);
+        else if (!handle && (found.a.tool === activeTool || (selectMode && wasSelected))) {
+          openEditor(found.a, tool, found.point);
+        }
       };
       window.addEventListener('pointermove', onMove);
       window.addEventListener('pointerup', onUp);
     };
 
     const onDoubleClick = (e: MouseEvent) => {
+      if (editing.current) return; // its first click already opened the editor
       const found = pick(e, 'open');
       if (found?.a.tool === 'watermark') {
         e.preventDefault();
@@ -266,22 +328,30 @@ export const AnnotationOverlay = memo(function AnnotationOverlay({ page, scale, 
       e.preventDefault();
       e.stopPropagation();
       setCursor(null);
-      setEditingId(found.a.id);
-      void found.tool
-        .edit(found.a, ctx)
-        .then((result) => {
-          const store = useAnnotationStore.getState();
-          if (result === 'delete') store.remove(found.a.id);
-          else if (result) store.replace(result);
-        })
-        .finally(() => setEditingId(null));
+      openEditor(found.a, found.tool, found.point);
     };
 
+    // Right-click on an added item: select it and show its menu. Elsewhere the normal menu shows.
+    const onContextMenu = (e: MouseEvent) => {
+      if (editor || editing.current) return;
+      const point = toToolEvent(e as PointerEvent).point;
+      const tolerance = HIT_TOLERANCE_PX / scale;
+      const candidates = pickCandidates(annotations, { selectMode: true, selectedId, purpose: 'press' });
+      const hit = [...candidates].reverse().find((a) => registry.get(a.tool)?.hitTest(a, point, tolerance));
+      if (!hit) return;
+      e.preventDefault();
+      e.stopPropagation();
+      useAnnotationStore.getState().select(hit.id);
+      setMenu({ x: e.clientX, y: e.clientY, id: hit.id });
+    };
+
+    pageEl.addEventListener('contextmenu', onContextMenu, true);
     pageEl.addEventListener('pointermove', onHover);
     pageEl.addEventListener('pointerdown', onPointerDown, true);
     pageEl.addEventListener('dblclick', onDoubleClick, true);
     return () => {
       setCursor(null);
+      pageEl.removeEventListener('contextmenu', onContextMenu, true);
       pageEl.removeEventListener('pointermove', onHover);
       pageEl.removeEventListener('pointerdown', onPointerDown, true);
       pageEl.removeEventListener('dblclick', onDoubleClick, true);
@@ -359,13 +429,20 @@ export const AnnotationOverlay = memo(function AnnotationOverlay({ page, scale, 
   const tool = activeTool === SELECT_TOOL ? undefined : registry.get(activeTool);
   const editorCss = editor && pdfRectToCss(transform, editor.rect);
 
+  // The bar above the selected item, while it isn't being dragged or edited.
+  const selected = annotations.find((a) => a.id === selectedId);
+  const selectedTool = selected && registry.get(selected.tool);
+  const barFor = selected && selectedTool && !dragged && !editor && editingId === null ? selected : null;
+  const barCss = barFor && selectedTool ? pdfRectToCss(transform, selectedTool.bounds(barFor)) : null;
+  const menuItem = menu && annotations.find((a) => a.id === menu.id);
+
   return (
     <div
       ref={root}
       className="annotation-overlay"
       style={{ pointerEvents: tool ? 'auto' : 'none', cursor: tool?.meta.cursor }}
       onPointerDown={(e) => {
-        if (!session.current || e.button !== 0 || editor) return;
+        if (!session.current || e.button !== 0 || editor || editing.current) return;
         e.preventDefault();
         e.currentTarget.setPointerCapture(e.pointerId);
         session.current.onPointerDown?.(toToolEvent(e));
@@ -375,6 +452,23 @@ export const AnnotationOverlay = memo(function AnnotationOverlay({ page, scale, 
       onPointerCancel={() => session.current?.onCancel?.()}
     >
       <canvas ref={canvas} className="annotation-canvas" />
+      {barFor && barCss && (
+        <ItemBar
+          box={barCss}
+          item={barFor}
+          onEdit={editActionFor(barFor)}
+          onMore={(x, y) => setMenu({ x, y, id: barFor.id })}
+        />
+      )}
+      {menu && menuItem && (
+        <ItemMenu
+          x={menu.x}
+          y={menu.y}
+          item={menuItem}
+          onEdit={editActionFor(menuItem)}
+          onClose={closeMenu}
+        />
+      )}
       {editor && editorCss && (
         <InlineTextEditor
           left={editorCss.left}
@@ -383,6 +477,7 @@ export const AnnotationOverlay = memo(function AnnotationOverlay({ page, scale, 
           scale={scale}
           look={editor.look}
           initial={editor.initial}
+          caret={editor.caret}
           onDone={(text) => {
             setEditor(null);
             editor.resolve(text);

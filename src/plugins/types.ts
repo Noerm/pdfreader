@@ -62,6 +62,8 @@ export interface ToolStyle {
   opacity: number;
   /** Shape tools: fill with `color` instead of outlining. */
   fillShapes: boolean;
+  /** Signature / image tool: make the paper behind a new image transparent. */
+  transparentImages: boolean;
 }
 
 export interface PickedImage {
@@ -100,9 +102,15 @@ export interface ToolContext {
   commit(annotation: AnnotationBase, opts?: { select?: boolean }): void;
   /**
    * Inline text editor over a PDF-space rect (top-left anchored; it grows downward while typing).
-   * Resolves null when cancelled.
+   * `caret` is where the cursor starts in `initial` (default: the end). Resolves null when cancelled.
    */
-  editText(page: number, rect: PdfRect, initial: string, look?: TextEditorLook): Promise<string | null>;
+  editText(
+    page: number,
+    rect: PdfRect,
+    initial: string,
+    look?: TextEditorLook,
+    caret?: number,
+  ): Promise<string | null>;
   /** Native image picker (PNG/JPEG). Resolves null when cancelled. */
   pickImage(): Promise<PickedImage | null>;
   /**
@@ -170,10 +178,11 @@ export interface EditorTool<A extends AnnotationBase = AnnotationBase> {
   /** Returns a copy with handle `handleId` dragged by (dx, dy) PDF points from `annotation`. */
   resize?(annotation: A, handleId: string, dx: number, dy: number): A;
   /**
-   * Opens the tool's own editor for an existing annotation (e.g. retyping a text box).
+   * Opens the tool's own editor for an existing annotation (e.g. retyping a text box). `at` is
+   * where the user clicked, if they did (e.g. to put the text cursor there).
    * Resolves to the updated annotation, `null` for no change, or `'delete'` to remove it.
    */
-  edit?(annotation: A, ctx: ToolContext): Promise<A | null | 'delete'>;
+  edit?(annotation: A, ctx: ToolContext, at?: PdfPoint): Promise<A | null | 'delete'>;
 
   serialize(annotation: A): AnnotationJSON;
   /** Validates and migrates. Throws on invalid input. */

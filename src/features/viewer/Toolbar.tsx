@@ -1,5 +1,6 @@
 import { defaultRegistry } from '../../plugins';
 import type { Rgb, StandardFont } from '../../plugins/primitives';
+import { hasTransparentBackground, type ImageStampAnnotation } from '../../plugins/tools/imageStamp';
 import type { TextBoxAnnotation } from '../../plugins/tools/textBox';
 import { colorFor, SELECT_TOOL, useAnnotationStore } from '../../stores/annotationStore';
 import { useAppMode } from '../../stores/appModeStore';
@@ -8,6 +9,7 @@ import { saveAs } from '../export/saveAs';
 import { useOrganizer } from '../organizer/organizerStore';
 import { useWatermarkDialog } from '../watermark/watermarkDialogStore';
 import { fitWidthZoom, MAX_ZOOM, MIN_ZOOM } from './layout';
+import { ToolIcon } from './ToolIcon';
 
 const STEPS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 const FONT_SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 24];
@@ -16,6 +18,13 @@ const SPACING_RANGE = [-2, 50] as const;
 
 /** Tools with their own launcher (e.g. the watermark dialog) stay out of the tool row. */
 const TOOL_ROW = defaultRegistry.list().filter((t) => t.meta.inToolbar !== false);
+/** Short names under the tool icons; the full name is in the tooltip. */
+const SHORT_LABEL: Record<string, string> = {
+  textBox: 'Add Text',
+  ink: 'Draw',
+  imageStamp: 'Sign / Image',
+  rectangle: 'Rectangle',
+};
 
 /** Parses a number field; null while the user is mid-typing or out of range. */
 function parseField(value: string, [min, max]: readonly [number, number]): number | null {
@@ -46,6 +55,11 @@ export function Toolbar() {
   const selectedText = useAnnotationStore((s) => {
     const a = s.annotations.find((x) => x.id === s.selectedId);
     return a?.tool === 'textBox' ? (a as TextBoxAnnotation) : null;
+  });
+  const transparentImages = useAnnotationStore((s) => s.transparentImages);
+  const selectedImage = useAnnotationStore((s) => {
+    const a = s.annotations.find((x) => x.id === s.selectedId);
+    return a?.tool === 'imageStamp' ? (a as ImageStampAnnotation) : null;
   });
   const canUndo = useAnnotationStore((s) => s.undoStack.length > 0);
   const canRedo = useAnnotationStore((s) => s.redoStack.length > 0);
@@ -107,31 +121,39 @@ export function Toolbar() {
 
       {hasDoc && (
         <div className="toolbar-row tools">
-          <div className="group" role="radiogroup" aria-label="Tools">
+          <div className="tool-strip" role="radiogroup" aria-label="Tools">
             <button
-              className={activeTool === SELECT_TOOL ? 'active' : ''}
+              role="radio"
+              aria-checked={activeTool === SELECT_TOOL}
+              className={`tool-button${activeTool === SELECT_TOOL ? ' selected' : ''}`}
               onClick={() => annotations.setTool(SELECT_TOOL)}
-              title="Select (V): select text, fill form fields, move or double-click to edit added items"
+              title="Select (V): select text, fill form fields, move added items, click added text again to edit it"
             >
+              <ToolIcon name="select" />
               Select
             </button>
             {TOOL_ROW.map(({ meta: tool }) => (
               <button
                 key={tool.id}
-                className={activeTool === tool.id ? 'active' : ''}
+                role="radio"
+                aria-checked={activeTool === tool.id}
+                className={`tool-button${activeTool === tool.id ? ' selected' : ''}`}
                 onClick={() => annotations.setTool(tool.id)}
                 title={`${tool.description ?? tool.label}${tool.shortcut ? ` (${tool.shortcut.toUpperCase()})` : ''}`}
               >
-                {tool.id === 'textBox' ? 'Add text' : tool.label}
+                <ToolIcon name={tool.icon} />
+                {SHORT_LABEL[tool.id] ?? tool.label}
               </button>
             ))}
+            <button
+              className="tool-button"
+              onClick={() => useWatermarkDialog.getState().openNew()}
+              title="Add a diagonal watermark or a bordered stamp to some or all pages"
+            >
+              <ToolIcon name="stamp" />
+              Watermark
+            </button>
           </div>
-          <button
-            onClick={() => useWatermarkDialog.getState().openNew()}
-            title="Add a diagonal watermark or a bordered stamp to some or all pages"
-          >
-            Watermark / Stamp
-          </button>
 
           {toolHasColor && (
             <label className="field" title="Colour">
@@ -151,12 +173,26 @@ export function Toolbar() {
               Fit to boxes
             </label>
           )}
+          {(activeTool === 'imageStamp' || selectedImage) && (
+            <label
+              className="field"
+              title="Makes the white or grey paper behind a scanned or photographed signature see-through, so only the ink shows. Untick to get the original image back."
+            >
+              <input
+                type="checkbox"
+                checked={selectedImage ? hasTransparentBackground(selectedImage) : transparentImages}
+                onChange={(e) => void annotations.setTransparentImages(e.target.checked)}
+              />
+              Transparent background
+            </label>
+          )}
           {showTextStyle && (
             <>
               <label className="field" title="Mono gives every letter the same width, so it lines up with printed boxes">
                 Font
                 <select value={text.font} onChange={(e) => setTextStyle({ font: e.target.value as StandardFont })}>
-                  <option value="helvetica">Sans</option>
+                  <option value="helvetica">Sans (Helvetica)</option>
+                  <option value="times">Serif (Times)</option>
                   <option value="courier">Mono (for boxes)</option>
                 </select>
               </label>
@@ -225,10 +261,12 @@ export function Toolbar() {
           </div>
           <span className="muted hint">
             {activeTool === 'textBox'
-              ? 'Click where you want to type. Enter to finish, Shift+Enter for a new line. Click inside a printed box to fit the text to it. Drag the box or its side handles to move or resize.'
+              ? 'Click an empty spot to add text, or click existing text to correct it. Click inside a printed box to fit the text to it. Drag a text box or its side handles to move or resize it.'
               : activeTool === SELECT_TOOL
-                ? 'Click a form field to fill it. Drag added items to move them, drag the side handles of a text box to resize, double-click text or a watermark to edit, Delete to remove.'
-                : ''}
+                ? 'Click a form field to fill it. Click added text, then click it again (or press Enter) to edit it. Double-click a watermark to edit it. Drag added items to move them; Delete removes the selected one.'
+                : activeTool === 'imageStamp'
+                  ? 'Drag a rectangle where the signature or image should go, or click inside a printed box, then pick the image: it fits the space. Drag its corners to resize it.'
+                  : ''}
           </span>
         </div>
       )}

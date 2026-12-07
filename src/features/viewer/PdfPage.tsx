@@ -4,6 +4,7 @@ import 'pdfjs-dist/web/pdf_viewer.css';
 import { backingStoreSize } from '../../canvas/coords';
 import {
   AnnotationLayer,
+  AnnotationMode,
   inertLinkService,
   isRenderCancelled,
   TextLayer,
@@ -54,6 +55,9 @@ export const PdfPage = memo(function PdfPage({ pdf, pageNumber, scale, dpr, fiel
       renderTask = page.render({
         canvasContext: context,
         viewport,
+        // Form fields are drawn by the form layer as live inputs. Painting their saved appearance
+        // on the canvas too would show every filled value twice, slightly offset.
+        annotationMode: AnnotationMode.ENABLE_FORMS,
         transform: [store.width / viewport.width, 0, 0, store.height / viewport.height, 0, 0],
       });
       await renderTask.promise;

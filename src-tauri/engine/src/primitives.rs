@@ -64,6 +64,7 @@ pub enum StandardFont {
     #[default]
     Helvetica,
     Courier,
+    Times,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
